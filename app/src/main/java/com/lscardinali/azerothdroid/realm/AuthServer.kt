@@ -53,11 +53,12 @@ class AuthServer(context: Context, private val native: NativeRuntime, private va
             writeConfig()
             pidFile.delete()
             NativeRuntime.trimLog(stdoutFile)
-            process = native.command(EXECUTABLE, "-c", configFile.path, home = root)
+            val pb = native.command(EXECUTABLE, "-c", configFile.path, home = root)
                 .redirectErrorStream(true)
                 .redirectOutput(ProcessBuilder.Redirect.appendTo(stdoutFile))
-                .start()
+            process = NativeRuntime.startBackground(pb)
             awaitPort()
+            NativeRuntime.readPid(pidFile)?.let { NativeRuntime.lowerProcessTreePriority(it) }
             state = State.RUNNING
             Log.i(TAG, "authserver ready on port $PORT")
         } catch (e: Exception) {

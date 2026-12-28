@@ -1,7 +1,6 @@
 package com.lscardinali.azerothdroid.realm
 
 import android.content.Context
-import android.net.wifi.WifiManager
 import android.os.FileObserver
 import android.os.PowerManager
 import android.os.SystemClock
@@ -41,10 +40,8 @@ class IdleGuard(
         .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AzerothDroid:players")
         .apply { setReferenceCounted(false) }
 
-    @Suppress("DEPRECATION")
-    private val wifiLock = (context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager)
-        .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "AzerothDroid:players")
-        .apply { setReferenceCounted(false) }
+    // Local loopback (127.0.0.1) play on the same phone does not traverse Wi-Fi; holding
+    // WIFI_MODE_FULL_HIGH_PERF only wastes Wi-Fi radio power and heats the SoC.
 
     // Auth.log is recreated on every auth start, so watch its directory, not the file.
     @Suppress("DEPRECATION")
@@ -80,7 +77,6 @@ class IdleGuard(
         if (players > 0) {
             lastActiveAt = now
             wakeLock.acquire(LOCK_TIMEOUT_MS)
-            if (!wifiLock.isHeld) wifiLock.acquire()
             return
         }
         releaseLocks()
@@ -116,7 +112,6 @@ class IdleGuard(
 
     private fun releaseLocks() {
         if (wakeLock.isHeld) wakeLock.release()
-        if (wifiLock.isHeld) wifiLock.release()
     }
 
     companion object {

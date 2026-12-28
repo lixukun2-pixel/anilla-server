@@ -61,15 +61,16 @@ class WorldServer(context: Context, private val native: NativeRuntime, private v
             writeConfig(settings)
             pidFile.delete()
             NativeRuntime.trimLog(stdoutFile)
-            process = native.command(
+            val pb = native.command(
                 EXECUTABLE, "-c", configFile.path,
                 home = root,
                 extraEnv = mapOf("AC_CONFIG_DIR" to etcDir.path),
             )
                 .redirectErrorStream(true)
                 .redirectOutput(ProcessBuilder.Redirect.appendTo(stdoutFile))
-                .start()
+            process = NativeRuntime.startBackground(pb)
             awaitPort()
+            NativeRuntime.readPid(pidFile)?.let { NativeRuntime.lowerProcessTreePriority(it) }
             state = State.RUNNING
             Log.i(TAG, "worldserver ready on port $PORT")
         } catch (e: Exception) {
@@ -174,11 +175,18 @@ class WorldServer(context: Context, private val native: NativeRuntime, private v
             "Updates.CleanDeadRefMaxCount" to "-1",
             // Anti-cheat for public servers; costs CPU and memory per session.
             "Warden.Enabled" to "0",
-            // At most 100 world updates a second instead of 1000: plenty for play, far less
-            // CPU (and battery) when little is happening.
-            "MinWorldUpdateTime" to "10",
-            // Android can kill the realm without warning; lose at most two minutes of play.
-            "PlayerSaveInterval" to "120000",
+            // Keep server scheduling normal/background and single-threaded for maps & network so
+            // 25-man raid bot bursts never compete with the foreground WoW client on the same phone.
+            "ProcessPriority" to "0",
+            "MapUpdate.Threads" to "1",
+            "Network.Threads" to "1",
+            // Cap world & map tick cadence to ~28.5 Hz (35 ms): smooth for local play + 24 bots,
+            // dramatically lower CPU contention and thermal load than 10 ms (100 Hz).
+            "MinWorldUpdateTime" to "35",
+            "MapUpdateInterval" to "35",
+            // Save every 5 min instead of every 2 min to avoid periodic 25-bot InnoDB write stalls
+            // mid-raid; onTrimMemory and SIGTERM still run saveall immediately.
+            "PlayerSaveInterval" to "300000",
         )
         val additions = mapOf(
             // The client runs as zhCN and authserver records that locale on the account.

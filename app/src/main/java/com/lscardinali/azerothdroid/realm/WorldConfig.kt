@@ -44,7 +44,8 @@ data class WorldConfig(
     val wintergrasp: Int = 2,
     /** Yards; farther sight keeps more creatures and grids active around players. */
     val visibilityContinents: Int = 100,
-    val visibilityInstances: Int = 170,
+    /** Tuned from 170 to 95 yd for mobile 25-man raids to cut cross-wing entity broadcasts & CPU load. */
+    val visibilityInstances: Int = 95,
 ) {
     fun overrides(): Map<String, String> = buildMap {
         put(XP_KILL, rate(xpKill))

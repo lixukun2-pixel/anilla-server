@@ -76,6 +76,52 @@ class NativeRuntime(private val context: Context) {
     companion object {
         private const val TAG = "NativeRuntime"
         private const val SIGTERM = 15
+        /**
+         * Background nice level (+5) for local server daemons (worldserver/mariadbd/authserver).
+         * Keeps them well below the foreground WoW client (nice -10 / ADPF) so 25-man raid spikes
+         * on the same phone never preempt rendering or starve the client of big/prime CPU cores.
+         */
+        const val BACKGROUND_NICE = 5
+
+        /**
+         * Starts [pb] from a short-lived helper thread lowered to [nice] so the spawned daemon and
+         * all child threads it creates inherit background scheduling priority from exec onward,
+         * without altering the caller thread's priority.
+         */
+        fun startBackground(pb: ProcessBuilder, nice: Int = BACKGROUND_NICE): Process {
+            var started: Process? = null
+            var failure: Throwable? = null
+            val launcher = Thread({
+                try {
+                    runCatching { android.os.Process.setThreadPriority(nice) }
+                    started = pb.start()
+                } catch (t: Throwable) {
+                    failure = t
+                }
+            }, "anilla-bg-exec")
+            launcher.start()
+            launcher.join()
+            failure?.let { throw it }
+            return checkNotNull(started) { "ProcessBuilder failed to start" }
+        }
+
+        /**
+         * Best-effort pass over `/proc/[pid]/task/*` to ensure every live thread of a native
+         * server process stays at or above [nice] (lowering priority requires no root).
+         */
+        fun lowerProcessTreePriority(pid: Int, nice: Int = BACKGROUND_NICE) {
+            val tasks = File("/proc/$pid/task").listFiles() ?: return
+            var lowered = 0
+            for (entry in tasks) {
+                val tid = entry.name.toIntOrNull() ?: continue
+                if (runCatching { android.os.Process.setThreadPriority(tid, nice) }.isSuccess) {
+                    lowered++
+                }
+            }
+            if (lowered > 0) {
+                Log.i(TAG, "Lowered priority of pid=$pid ($lowered thread(s)) to nice=$nice")
+            }
+        }
 
         fun readPid(pidFile: File): Int? = pidFile.takeIf { it.isFile }?.readText()?.trim()?.toIntOrNull()
 

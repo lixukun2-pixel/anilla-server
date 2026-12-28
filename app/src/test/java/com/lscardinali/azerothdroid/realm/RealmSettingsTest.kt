@@ -133,8 +133,11 @@ class RealmSettingsTest {
 
     @Test
     fun worldDefaultsAreTheDistValues() {
-        // Wintergrasp is off by default; bots cannot navigate it and it keeps grids loaded.
-        val tuned = mapOf("Wintergrasp.Enable" to "2")
+        // Wintergrasp is off by default; instance visibility is tuned to 95 yd for mobile raids.
+        val tuned = mapOf(
+            "Wintergrasp.Enable" to "2",
+            "Visibility.Distance.Instances" to "95",
+        )
         val conf = dist("worldserver.conf.dist")
         WorldConfig.DEFAULT.overrides().forEach { (key, value) ->
             assertEquals(key, tuned[key] ?: distValue(conf, key), value)

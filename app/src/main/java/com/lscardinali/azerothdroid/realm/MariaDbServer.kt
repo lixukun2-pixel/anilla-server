@@ -53,6 +53,7 @@ class MariaDbServer(context: Context, private val native: NativeRuntime) {
             state = State.STARTING
             launch()
             awaitReady()
+            NativeRuntime.readPid(pidFile)?.let { NativeRuntime.lowerProcessTreePriority(it) }
             if (!usersMarker.exists()) createUsers()
             state = State.RUNNING
             Log.i(TAG, "MariaDB $version ready on ${socket.path} and 127.0.0.1:$PORT")
@@ -179,10 +180,10 @@ class MariaDbServer(context: Context, private val native: NativeRuntime) {
         pidFile.delete()
         socket.delete()
         NativeRuntime.trimLog(logFile)
-        process = command(MARIADBD, "--defaults-file=${configFile.path}")
+        val pb = command(MARIADBD, "--defaults-file=${configFile.path}")
             .redirectErrorStream(true)
             .redirectOutput(ProcessBuilder.Redirect.appendTo(logFile))
-            .start()
+        process = NativeRuntime.startBackground(pb)
     }
 
     private fun awaitReady() {
