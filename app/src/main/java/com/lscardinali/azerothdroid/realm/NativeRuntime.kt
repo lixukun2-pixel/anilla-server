@@ -106,7 +106,7 @@ class NativeRuntime(private val context: Context) {
         }
 
         /**
-         * Best-effort pass over `/proc/[pid]/task/*` to ensure every live thread of a native
+         * Best-effort pass over `/proc/<pid>/task` entries to ensure every live thread of a native
          * server process stays at or above [nice] (lowering priority requires no root).
          */
         fun lowerProcessTreePriority(pid: Int, nice: Int = BACKGROUND_NICE) {
