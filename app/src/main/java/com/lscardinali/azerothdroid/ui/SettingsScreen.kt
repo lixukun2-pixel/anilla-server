@@ -1,5 +1,7 @@
 package com.lscardinali.azerothdroid.ui
 
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -26,6 +28,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -35,11 +38,13 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.snapshots.SnapshotStateMap
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalContext
@@ -49,6 +54,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.lscardinali.azerothdroid.realm.AhBotConfig
 import com.lscardinali.azerothdroid.realm.AutoBalanceConfig
 import com.lscardinali.azerothdroid.realm.DataPack
 import com.lscardinali.azerothdroid.realm.IndividualProgressionConfig
@@ -60,10 +66,19 @@ import com.lscardinali.azerothdroid.realm.WorldConfig
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
+private enum class SettingsSection(val label: String) {
+    World("世界"),
+    Bots("机器人"),
+    LlmChatter("AI对话"),
+    AhBot("拍卖行"),
+    Modules("模块"),
+    About("关于"),
+}
+
 /**
- * Edits [RealmSettings] as a draft and saves it to [RealmSettingsStore]. The world server
- * reads the store when it starts, so nothing here touches a running realm.
- * [primaryFocus] lands on the first setting.
+ * Edits [RealmSettings] as a draft across categorized tabs and saves it to [RealmSettingsStore].
+ * The world server reads the store when it starts, so nothing here touches a running realm.
+ * [primaryFocus] lands on the selected category chip.
  */
 @Composable
 fun SettingsScreen(modifier: Modifier, primaryFocus: FocusRequester, realmRunning: Boolean) {
@@ -75,10 +90,13 @@ fun SettingsScreen(modifier: Modifier, primaryFocus: FocusRequester, realmRunnin
     LaunchedEffect(saved) { if (draft == null) draft = saved }
     val progressionInstalled = remember { DataPack(context).optionalSqlApplied(IndividualProgressionConfig.MODULE) }
     val inputMode = LocalInputModeManager.current
+    var selectedSectionOrdinal by rememberSaveable { mutableIntStateOf(0) }
+    val selectedSection = SettingsSection.entries.getOrElse(selectedSectionOrdinal) { SettingsSection.World }
+    val scrollState = rememberScrollState()
+    LaunchedEffect(selectedSectionOrdinal) { scrollState.scrollTo(0) }
     // The draft arrives after the tab's first frame, too late for the tab bar's focus request.
     val loaded = draft != null
     LaunchedEffect(loaded) {
-        // A focused text field opens the keyboard on the next drag across it, so only for controllers.
         if (loaded && inputMode.inputMode == InputMode.Keyboard) {
             withFrameNanos {}
             primaryFocus.requestFocus()
@@ -96,42 +114,79 @@ fun SettingsScreen(modifier: Modifier, primaryFocus: FocusRequester, realmRunnin
             return@Column
         }
         val errors = current.errors()
+
+        // Category selector bar, matching LogsScreen's chip navigation.
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp)
+                .focusProperties { onEnter = { primaryFocus.requestFocus() } }
+                .focusGroup()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SettingsSection.entries.forEachIndexed { index, section ->
+                FilterChip(
+                    selected = index == selectedSectionOrdinal,
+                    onClick = { selectedSectionOrdinal = index },
+                    label = { Text(section.label) },
+                    modifier = Modifier
+                        .then(if (index == selectedSectionOrdinal) Modifier.focusRequester(primaryFocus) else Modifier)
+                        .focusRing(FilterChipDefaults.shape),
+                )
+            }
+        }
+        Text(
+            if (realmRunning) {
+                "服务器运行中：保存的改动将在重启服务器后生效。"
+            } else {
+                "保存的改动会在下次启动服务器时生效。"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+        )
+
         Column(
             Modifier
                 .weight(1f)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Panel("修改前提示", readable = true) {
-                Text(
-                    if (realmRunning) {
-                        "服务器正在运行。保存的改动会在下次启动时生效：请先停止再启动。"
-                    } else {
-                        "保存的改动会在下次启动服务器时生效。"
-                    },
-                )
-                Text(
-                    "高内存占用选项会让机器人或玩家分散到更多地区。本服务器" +
-                        "不会卸载已加载的地形，因此这些内容会一直占用内存直到服务器停止。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            // Not a focus target itself: requesting focus here enters its first setting.
-            Column(Modifier.focusRequester(primaryFocus), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                key(generation) {
-                    BotsCard(current.bots, unparsed) { draft = current.copy(bots = it) }
-                    BotWorldCard(current.bots, unparsed) { draft = current.copy(bots = it) }
-                    LlmChatterCard(current.llmChatter) { draft = current.copy(llmChatter = it) }
-                    RatesCard(current.world, unparsed) { draft = current.copy(world = it) }
-                    WorldCard(current.world, unparsed) { draft = current.copy(world = it) }
-                    AutoBalanceCard(current.autoBalance, unparsed) { draft = current.copy(autoBalance = it) }
-                    ProgressionCard(current.progression, progressionInstalled, unparsed) { draft = current.copy(progression = it) }
+            key(generation, selectedSectionOrdinal) {
+                when (selectedSection) {
+                    SettingsSection.World -> {
+                        WorldRatesCard(current.world, unparsed) { draft = current.copy(world = it) }
+                        WorldCharacterCard(current.world, unparsed) { draft = current.copy(world = it) }
+                        WorldSocialCard(current.world, unparsed) { draft = current.copy(world = it) }
+                        WorldInstancePerformanceCard(current.world, unparsed) { draft = current.copy(world = it) }
+                    }
+                    SettingsSection.Bots -> {
+                        BotsCard(current.bots, unparsed) { draft = current.copy(bots = it) }
+                        BotWorldCard(current.bots, unparsed) { draft = current.copy(bots = it) }
+                    }
+                    SettingsSection.LlmChatter -> {
+                        LlmChatterCard(current.llmChatter) { draft = current.copy(llmChatter = it) }
+                    }
+                    SettingsSection.AhBot -> {
+                        AhBotCard(current.ahBot, unparsed) { draft = current.copy(ahBot = it) }
+                        if (current.ahBot.enabled) {
+                            AhBotBuyerCard(current.ahBot, unparsed) { draft = current.copy(ahBot = it) }
+                        }
+                    }
+                    SettingsSection.Modules -> {
+                        AutoBalanceCard(current.autoBalance, unparsed) { draft = current.copy(autoBalance = it) }
+                        ProgressionCard(current.progression, progressionInstalled, unparsed) { draft = current.copy(progression = it) }
+                    }
+                    SettingsSection.About -> {
+                        MemoryNoticeCard(realmRunning)
+                        AboutCard()
+                    }
                 }
             }
-            AboutCard()
         }
+
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             errors.forEach { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             if (current != saved) Text("有未保存的改动", style = MaterialTheme.typography.bodySmall)
@@ -153,6 +208,25 @@ fun SettingsScreen(modifier: Modifier, primaryFocus: FocusRequester, realmRunnin
     }
 }
 
+@Composable
+private fun MemoryNoticeCard(realmRunning: Boolean) {
+    Panel("修改说明与内存提示", readable = true) {
+        Text(
+            if (realmRunning) {
+                "服务器正在运行。保存的改动会在下次启动时生效：请先停止再启动。"
+            } else {
+                "保存的改动会在下次启动服务器时生效。"
+            },
+        )
+        Text(
+            "标有「高内存占用」的选项会让机器人或玩家分散到更多地区。本服务器" +
+                "不会卸载已加载的地形，因此这些内容会一直占用内存直到服务器停止。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
 /** The notices the app's licences ask an interactive program to show. */
 @Composable
 private fun AboutCard() {
@@ -169,6 +243,196 @@ private fun AboutCard() {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+@Composable
+private fun WorldRatesCard(world: WorldConfig, unparsed: SnapshotStateMap<String, Boolean>, onChange: (WorldConfig) -> Unit) {
+    SettingsCard("倍率与战斗") {
+        RateSetting("击杀经验", world.xpKill, unparsed) { onChange(world.copy(xpKill = it)) }
+        RateSetting("任务经验", world.xpQuest, unparsed) { onChange(world.copy(xpQuest = it)) }
+        RateSetting("探索经验", world.xpExplore, unparsed) { onChange(world.copy(xpExplore = it)) }
+        RateSetting("休息经验倍率", world.restXp, unparsed) { onChange(world.copy(restXp = it)) }
+        RateSetting("物品掉落倍率", world.itemDrop, unparsed, note = "所有品质") { onChange(world.copy(itemDrop = it)) }
+        RateSetting("金币掉落倍率", world.moneyDrop, unparsed) { onChange(world.copy(moneyDrop = it)) }
+        RateSetting("荣誉倍率", world.honor, unparsed) { onChange(world.copy(honor = it)) }
+        RateSetting("声望倍率", world.reputation, unparsed) { onChange(world.copy(reputation = it)) }
+        IntSetting(
+            "每次技能提升点数", world.skillGain, WorldConfig.SKILL_GAIN_RANGE, "点", unparsed,
+            note = "专业技能、武器和防御技能",
+        ) { onChange(world.copy(skillGain = it)) }
+        RateSetting(
+            "天赋点倍率", world.talentRate, unparsed,
+            range = WorldConfig.TALENT_RATE_RANGE,
+            note = "升级获得的天赋点倍数；修改后对新升级生效",
+        ) { onChange(world.copy(talentRate = it)) }
+        RateSetting(
+            "玩家移动速度倍率", world.moveSpeedPlayer, unparsed,
+            range = WorldConfig.MOVE_SPEED_RANGE,
+            note = "1 = 原版跑速；适当调高可加快跑图",
+        ) { onChange(world.copy(moveSpeedPlayer = it)) }
+        RateSetting(
+            "装备修理费倍率", world.repairCost, unparsed,
+            range = WorldConfig.COST_RATE_RANGE,
+            note = "0 = 免费修理装备",
+        ) { onChange(world.copy(repairCost = it)) }
+        RateSetting(
+            "怪物生命倍率", world.creatureHp, unparsed,
+            range = WorldConfig.CREATURE_STAT_RANGE,
+            note = "同时作用于普通、精英、稀有及世界首领",
+        ) { onChange(world.copy(creatureHp = it)) }
+        RateSetting(
+            "怪物伤害倍率", world.creatureDamage, unparsed,
+            range = WorldConfig.CREATURE_STAT_RANGE,
+            note = "同时作用于普通、精英、稀有及世界首领",
+        ) { onChange(world.copy(creatureDamage = it)) }
+    }
+}
+
+@Composable
+private fun WorldCharacterCard(world: WorldConfig, unparsed: SnapshotStateMap<String, Boolean>, onChange: (WorldConfig) -> Unit) {
+    SettingsCard("角色与成长") {
+        IntSetting(
+            "玩家最高等级", world.maxPlayerLevel, WorldConfig.LEVEL_RANGE, "级", unparsed,
+            note = "80 为巫妖王之怒上限；更高需要自定义客户端数据",
+        ) { onChange(world.copy(maxPlayerLevel = it)) }
+        IntSetting("初始等级", world.startPlayerLevel, 1..world.maxPlayerLevel, "级", unparsed) {
+            onChange(world.copy(startPlayerLevel = it))
+        }
+        IntSetting("死亡骑士初始等级", world.startHeroicPlayerLevel, 1..world.maxPlayerLevel, "级", unparsed) {
+            onChange(world.copy(startHeroicPlayerLevel = it))
+        }
+        IntSetting(
+            "创建死骑所需已有角色等级", world.minLevelForHeroicCharacter, WorldConfig.MIN_HEROIC_LEVEL_RANGE, "级", unparsed,
+            note = "0 = 无需前置角色，可直接创建死亡骑士",
+        ) { onChange(world.copy(minLevelForHeroicCharacter = it)) }
+        IntSetting(
+            "每服死亡骑士数量上限", world.heroicCharactersPerRealm, WorldConfig.HEROIC_CHARS_RANGE, "个", unparsed,
+        ) { onChange(world.copy(heroicCharactersPerRealm = it)) }
+        IntSetting("初始金币", world.startGold, WorldConfig.START_GOLD_RANGE, "金币", unparsed) {
+            onChange(world.copy(startGold = it))
+        }
+        IntSetting(
+            "主专业数量上限", world.maxPrimaryTradeSkill, WorldConfig.TRADE_SKILL_RANGE, "个", unparsed,
+            note = "默认 2；单机可调至 11 学习全部专业",
+        ) { onChange(world.copy(maxPrimaryTradeSkill = it)) }
+        IntSetting(
+            "双天赋解锁等级", world.minDualSpecLevel, WorldConfig.LEVEL_RANGE, "级", unparsed,
+            note = "默认 40 级",
+        ) { onChange(world.copy(minDualSpecLevel = it)) }
+        Toggle("洗天赋免费", "重置天赋不消耗金币", world.noResetTalentsCost) {
+            onChange(world.copy(noResetTalentsCost = it))
+        }
+        Toggle("升级自动满武器与防御技能", "登录或升级时自动拉满当前等级的武器与防御熟练度", world.alwaysMaxWeaponSkill) {
+            onChange(world.copy(alwaysMaxWeaponSkill = it))
+        }
+        Toggle("升级自动满全部技能", "登录或升级时所有技能自动拉满至当前等级上限", world.alwaysMaxSkillForLevel) {
+            onChange(world.copy(alwaysMaxSkillForLevel = it))
+        }
+        Choice(
+            "跳过开场动画", world.skipCinematics,
+            listOf(0 to "每次播放", 1 to "同种族首次", 2 to "全部跳过"),
+        ) { onChange(world.copy(skipCinematics = it)) }
+        Toggle("新角色全地图已探索", "新建角色自动点亮全部世界地图迷雾", world.startMapsExplored) {
+            onChange(world.copy(startMapsExplored = it))
+        }
+        Toggle("解锁全部飞行点", "新角色知道双方阵营的所有飞行点", world.allFlightPaths) {
+            onChange(world.copy(allFlightPaths = it))
+        }
+        Choice(
+            "瞬间飞行", world.instantFlightPaths,
+            listOf(0 to "关闭", 1 to "开启", 2 to "玩家自选"),
+        ) { onChange(world.copy(instantFlightPaths = it)) }
+        IntSetting(
+            "死亡装备耐久损失", world.durabilityLossOnDeath, WorldConfig.PERCENT_RANGE, "%", unparsed,
+            note = "0 = 死亡不掉耐久（客户端提示文本仍会显示 10%）",
+        ) { onChange(world.copy(durabilityLossOnDeath = it)) }
+        IntSetting(
+            "复活虚弱起始等级", world.deathSicknessLevel, WorldConfig.DEATH_SICKNESS_RANGE, "级", unparsed,
+            note = "默认 11；设为高于最高等级（如 81）即完全关闭复活虚弱",
+        ) { onChange(world.copy(deathSicknessLevel = it)) }
+        Toggle("团队中允许完成普通任务", "在团队状态下也可推进和完成非团队任务", world.questsIgnoreRaid) {
+            onChange(world.copy(questsIgnoreRaid = it))
+        }
+    }
+}
+
+@Composable
+private fun WorldSocialCard(world: WorldConfig, unparsed: SnapshotStateMap<String, Boolean>, onChange: (WorldConfig) -> Unit) {
+    SettingsCard("社交、经济与跨阵营") {
+        Choice(
+            "服务器类型", world.gameType,
+            listOf(0 to "PvE", 1 to "PvP", 6 to "RP", 8 to "RP-PvP"),
+            note = "决定野外阵营冲突规则",
+        ) { onChange(world.copy(gameType = it)) }
+        IntSetting(
+            "邮件送达延迟", world.mailDeliveryDelay, WorldConfig.MAIL_DELAY_RANGE, "秒", unparsed,
+            note = "默认 3600 秒（1 小时）；设为 0 可立即收到邮件与拍卖金币",
+        ) { onChange(world.copy(mailDeliveryDelay = it)) }
+        IntSetting(
+            "创建公会所需签名数", world.minPetitionSigns, WorldConfig.PETITION_SIGNS_RANGE, "人", unparsed,
+            note = "默认 9 人；设为 0 可单人直接建立公会",
+        ) { onChange(world.copy(minPetitionSigns = it)) }
+        RateSetting(
+            "拍卖行手续费倍率", world.auctionCut, unparsed,
+            range = WorldConfig.COST_RATE_RANGE,
+            note = "0 = 拍卖成交免手续费",
+        ) { onChange(world.copy(auctionCut = it)) }
+        RateSetting(
+            "拍卖行押金倍率", world.auctionDeposit, unparsed,
+            range = WorldConfig.COST_RATE_RANGE,
+            note = "0 = 上架物品免押金",
+        ) { onChange(world.copy(auctionDeposit = it)) }
+        Toggle("跨阵营聊天与频道", "联盟与部落可互通白字和公共频道聊天", world.allowTwoSideChat) {
+            onChange(world.copy(allowTwoSideChat = it))
+        }
+        Toggle("跨阵营组队", "允许联盟与部落玩家及机器人一起组队下本", world.allowTwoSideGroup) {
+            onChange(world.copy(allowTwoSideGroup = it))
+        }
+        Toggle("跨阵营公会", "允许联盟与部落加入同一个公会", world.allowTwoSideGuild) {
+            onChange(world.copy(allowTwoSideGuild = it))
+        }
+        Toggle("跨阵营拍卖行互通", "联盟、部落与中立拍卖行合并互通（按中立行费率计税）", world.allowTwoSideAuction) {
+            onChange(world.copy(allowTwoSideAuction = it))
+        }
+    }
+}
+
+@Composable
+private fun WorldInstancePerformanceCard(world: WorldConfig, unparsed: SnapshotStateMap<String, Boolean>, onChange: (WorldConfig) -> Unit) {
+    SettingsCard("副本、战场与性能") {
+        Toggle("忽略副本等级要求", null, world.instanceIgnoreLevel) { onChange(world.copy(instanceIgnoreLevel = it)) }
+        Toggle("无需团队即可进入团队副本", null, world.instanceIgnoreRaid) { onChange(world.copy(instanceIgnoreRaid = it)) }
+        IntSetting(
+            "每小时副本进入次数上限", world.accountInstancesPerHour, WorldConfig.INSTANCES_PER_HOUR_RANGE, "次", unparsed,
+            note = "默认每小时 5 次（俗称爆本限制）",
+        ) { onChange(world.copy(accountInstancesPerHour = it)) }
+        Toggle("ICC/RS 普通与英雄共进度", "关闭后冰冠堡垒与红玉圣殿普通/英雄难度分开计算 CD", world.instanceSharedNormalHeroicId) {
+            onChange(world.copy(instanceSharedNormalHeroicId = it))
+        }
+        IntSetting("每日副本重置时间", world.instanceResetHour, 0..23, "时", unparsed) {
+            onChange(world.copy(instanceResetHour = it))
+        }
+        Toggle("退出战场施加逃亡者", "关闭后中途离开战场不会获得 15 分钟逃亡者惩罚", world.bgCastDeserter) {
+            onChange(world.copy(bgCastDeserter = it))
+        }
+        Toggle("战场击杀获得经验", "战场中荣誉击杀也可获得升级经验", world.bgGiveXpForKills) {
+            onChange(world.copy(bgGiveXpForKills = it))
+        }
+        Choice(
+            "冬拥湖", world.wintergrasp,
+            listOf(1 to "开启", 0 to "仅关闭战斗", 2 to "完全关闭"),
+            note = "仅关闭战斗仍会运行该区域；完全关闭最省资源",
+            memoryHeavy = true,
+        ) { onChange(world.copy(wintergrasp = it)) }
+        IntSetting(
+            "室外视距", world.visibilityContinents, WorldConfig.VISIBILITY_RANGE, "码", unparsed,
+            memoryHeavy = true,
+        ) { onChange(world.copy(visibilityContinents = it)) }
+        IntSetting(
+            "副本内视距", world.visibilityInstances, WorldConfig.VISIBILITY_RANGE, "码", unparsed,
+            memoryHeavy = true,
+        ) { onChange(world.copy(visibilityInstances = it)) }
     }
 }
 
@@ -408,7 +672,7 @@ private fun LlmChatterCard(config: LlmChatterConfig, onChange: (LlmChatterConfig
         PanelInset {
             Caption("对话频道与触发范围（可按需自由开关）")
             Text(
-                "提示：开启综合 / 公会 / 野外闲聊时，建议同时在上方「机器人」中开启「野外随机机器人」（如 20-60 个）与「机器人公会数」（如 3-5 个），频道里才会有大量活人感机器人互相闲聊。",
+                "提示：开启综合 / 公会 / 野外闲聊时，建议同时在「机器人」栏目中开启「野外随机机器人」（如 20-60 个）与「机器人公会数」（如 3-5 个），频道里才会有大量活人感机器人互相闲聊。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -494,65 +758,136 @@ private fun BotWorldCard(bots: PlayerbotsConfig, unparsed: SnapshotStateMap<Stri
 private fun minutes(seconds: IntRange) = (seconds.first / 60)..(seconds.last / 60)
 
 @Composable
-private fun RatesCard(world: WorldConfig, unparsed: SnapshotStateMap<String, Boolean>, onChange: (WorldConfig) -> Unit) {
-    SettingsCard("倍率") {
-        RateSetting("击杀经验", world.xpKill, unparsed) { onChange(world.copy(xpKill = it)) }
-        RateSetting("任务经验", world.xpQuest, unparsed) { onChange(world.copy(xpQuest = it)) }
-        RateSetting("探索经验", world.xpExplore, unparsed) { onChange(world.copy(xpExplore = it)) }
-        RateSetting("休息经验倍率", world.restXp, unparsed) { onChange(world.copy(restXp = it)) }
-        RateSetting("物品掉落倍率", world.itemDrop, unparsed, note = "所有品质") { onChange(world.copy(itemDrop = it)) }
-        RateSetting("金币掉落倍率", world.moneyDrop, unparsed) { onChange(world.copy(moneyDrop = it)) }
-        RateSetting("荣誉倍率", world.honor, unparsed) { onChange(world.copy(honor = it)) }
-        RateSetting("声望倍率", world.reputation, unparsed) { onChange(world.copy(reputation = it)) }
-        IntSetting(
-            "每次技能提升点数", world.skillGain, WorldConfig.SKILL_GAIN_RANGE, "点", unparsed,
-            note = "专业技能、武器和防御技能",
-        ) { onChange(world.copy(skillGain = it)) }
+private fun AhBotCard(config: AhBotConfig, unparsed: SnapshotStateMap<String, Boolean>, onChange: (AhBotConfig) -> Unit) {
+    SettingsCard("拍卖行机器人 (AHBot)") {
+        Toggle(
+            "启用拍卖行机器人",
+            "基于 mod-ale Lua 引擎：冷启动急速铺满、刚需多组常驻与自动收购玩家挂单（游戏内可用 .ahbot 查看）",
+            config.enabled,
+        ) { onChange(config.copy(enabled = it)) }
+        if (!config.enabled) return@SettingsCard
+
+        val presets = AhBotConfig.TIER_PRESETS
+        val selectedIdx = presets.indexOfFirst { it.id == config.tier }.coerceAtLeast(1)
+        val activePreset = presets[selectedIdx]
+        Choice(
+            "库存与刷新规模预设",
+            selectedIdx,
+            presets.mapIndexed { idx, preset -> idx to preset.label },
+            note = activePreset.summary,
+        ) { idx ->
+            onChange(config.copy(tier = presets[idx].id))
+        }
+        PanelInset {
+            Text(
+                activePreset.burstNote,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+
+        Toggle(
+            "刚需物资多组常驻",
+            "矿/草/布/皮、附魔材料、史诗宝石、合剂、雕文与背包保底多组在架（阶梯价）",
+            config.staplesResident,
+        ) { onChange(config.copy(staplesResident = it)) }
+        Toggle(
+            "仅对有真人角色的阵营铺大仓",
+            "未建号阵营不白占库存；开启跨阵营拍卖行互通时自动统一维护",
+            config.activeFactionOnly,
+        ) { onChange(config.copy(activeFactionOnly = it)) }
+        Toggle(
+            "无真人在线时暂停刷新",
+            "无玩家在线时暂停日常补货与扫单，配合后台省电休眠",
+            config.pauseWhenIdle,
+        ) { onChange(config.copy(pauseWhenIdle = it)) }
+        Toggle(
+            "副本战斗中自动延后刷新",
+            "真人玩家在副本、团本或战场中时延后批量轮换，避免打本波动",
+            config.deferInInstance,
+        ) { onChange(config.copy(deferInInstance = it)) }
+        FloatSetting(
+            "机器人上架价格倍率下限",
+            config.listPriceMinMult,
+            AhBotConfig.LIST_MIN_RANGE,
+            unparsed,
+            note = "相对物品基准单价的最低上架倍率；默认 1.00",
+        ) { onChange(config.copy(listPriceMinMult = it)) }
+        FloatSetting(
+            "机器人上架价格倍率上限",
+            config.listPriceMaxMult,
+            AhBotConfig.LIST_MAX_RANGE,
+            unparsed,
+            note = "相对物品基准单价的最高上架倍率；默认 1.30（与下限形成自然阶梯价）",
+        ) { onChange(config.copy(listPriceMaxMult = it)) }
     }
 }
 
 @Composable
-private fun WorldCard(world: WorldConfig, unparsed: SnapshotStateMap<String, Boolean>, onChange: (WorldConfig) -> Unit) {
-    SettingsCard("世界") {
+private fun AhBotBuyerCard(config: AhBotConfig, unparsed: SnapshotStateMap<String, Boolean>, onChange: (AhBotConfig) -> Unit) {
+    SettingsCard("机器人收购玩家商品") {
+        Toggle(
+            "机器人自动收购玩家商品",
+            "每 2 分钟扫描玩家挂单，按定价相对基准单价（.ahbot price 可查）的倍率概率买入",
+            config.buyerEnabled,
+        ) { onChange(config.copy(buyerEnabled = it)) }
+        if (!config.buyerEnabled) return@SettingsCard
+
+        Toggle(
+            "成交金币立即到账",
+            "开启后被机器人买走立即收到金币邮件；关闭则按服务器邮件延迟（原版 1 小时）",
+            config.instantGoldMail,
+        ) { onChange(config.copy(instantGoldMail = it)) }
         IntSetting(
-            "玩家最高等级", world.maxPlayerLevel, WorldConfig.LEVEL_RANGE, "级", unparsed,
-            note = "80 为巫妖王之怒上限；更高需要自定义客户端数据",
-        ) { onChange(world.copy(maxPlayerLevel = it)) }
-        IntSetting("初始等级", world.startPlayerLevel, 1..world.maxPlayerLevel, "级", unparsed) {
-            onChange(world.copy(startPlayerLevel = it))
+            "上架后最短等待评估时间",
+            config.minWaitSec,
+            AhBotConfig.WAIT_SEC_RANGE,
+            "秒",
+            unparsed,
+            note = "默认 180 秒（3 分钟），避免刚上架秒卖显得不真实",
+        ) { onChange(config.copy(minWaitSec = it)) }
+        PanelInset {
+            Caption("玩家可卖出价格区间（相对基准单价倍率）")
+            Text(
+                "≤ ${rate(config.instantBuyMaxRatio)}x 秒买(95%) · " +
+                    "${rate(config.instantBuyMaxRatio)}x-${rate(config.normalBuyMaxRatio)}x 正常(50%) · " +
+                    "${rate(config.normalBuyMaxRatio)}x-${rate(config.overpriceMaxRatio)}x 衰减(20%→5%) · " +
+                    "> ${rate(config.overpriceMaxRatio)}x 拒收(0%)",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
-        IntSetting("死亡骑士初始等级", world.startHeroicPlayerLevel, 1..world.maxPlayerLevel, "级", unparsed) {
-            onChange(world.copy(startHeroicPlayerLevel = it))
-        }
-        IntSetting("初始金币", world.startGold, WorldConfig.START_GOLD_RANGE, "金币", unparsed) {
-            onChange(world.copy(startGold = it))
-        }
-        Toggle("解锁全部飞行点", "新角色知道双方阵营的所有飞行点", world.allFlightPaths) {
-            onChange(world.copy(allFlightPaths = it))
-        }
-        Choice(
-            "瞬间飞行", world.instantFlightPaths,
-            listOf(0 to "关闭", 1 to "开启", 2 to "玩家自选"),
-        ) { onChange(world.copy(instantFlightPaths = it)) }
-        Toggle("忽略副本等级要求", null, world.instanceIgnoreLevel) { onChange(world.copy(instanceIgnoreLevel = it)) }
-        Toggle("无需团队即可进入团队副本", null, world.instanceIgnoreRaid) { onChange(world.copy(instanceIgnoreRaid = it)) }
-        IntSetting("每日副本重置时间", world.instanceResetHour, 0..23, "时", unparsed) {
-            onChange(world.copy(instanceResetHour = it))
-        }
-        Choice(
-            "冬拥湖", world.wintergrasp,
-            listOf(1 to "开启", 0 to "仅关闭战斗", 2 to "完全关闭"),
-            note = "仅关闭战斗仍会运行该区域；完全关闭最省资源",
-            memoryHeavy = true,
-        ) { onChange(world.copy(wintergrasp = it)) }
-        IntSetting(
-            "室外视距", world.visibilityContinents, WorldConfig.VISIBILITY_RANGE, "码", unparsed,
-            memoryHeavy = true,
-        ) { onChange(world.copy(visibilityContinents = it)) }
-        IntSetting(
-            "副本内视距", world.visibilityInstances, WorldConfig.VISIBILITY_RANGE, "码", unparsed,
-            memoryHeavy = true,
-        ) { onChange(world.copy(visibilityInstances = it)) }
+        FloatSetting(
+            "低价秒买线（基准价倍率）",
+            config.instantBuyMaxRatio,
+            AhBotConfig.INSTANT_RATIO_RANGE,
+            unparsed,
+            note = "默认 0.85；≤ 此倍率当轮 95% 概率直接买走",
+        ) { onChange(config.copy(instantBuyMaxRatio = it)) }
+        FloatSetting(
+            "正常卖出线（基准价倍率）",
+            config.normalBuyMaxRatio,
+            AhBotConfig.NORMAL_RATIO_RANGE,
+            unparsed,
+            note = "默认 1.15；此区间内每轮 50% 概率逐轮买走",
+        ) { onChange(config.copy(normalBuyMaxRatio = it)) }
+        FloatSetting(
+            "最高可卖上限 / 拒收线",
+            config.overpriceMaxRatio,
+            AhBotConfig.OVERPRICE_RATIO_RANGE,
+            unparsed,
+            note = "默认 1.40；高于此倍率绝不购买（史诗紫装自动放宽 +0.20）",
+        ) { onChange(config.copy(overpriceMaxRatio = it)) }
+        Toggle(
+            "接受仅设起拍价的商品",
+            "未填一口价时按起拍价评估并直接买走",
+            config.allowBidOnlyBuy,
+        ) { onChange(config.copy(allowBidOnlyBuy = it)) }
+        Toggle(
+            "收购灰色垃圾品质",
+            "建议关闭，防止刷怪灰装直接倾销拍卖行",
+            config.buyPoorQuality,
+        ) { onChange(config.copy(buyPoorQuality = it)) }
     }
 }
 
@@ -677,10 +1012,10 @@ private fun RateSetting(
     label: String,
     value: Float,
     unparsed: SnapshotStateMap<String, Boolean>,
+    range: ClosedFloatingPointRange<Float> = WorldConfig.RATE_RANGE,
     note: String? = null,
     onChange: (Float) -> Unit,
 ) {
-    val range = WorldConfig.RATE_RANGE
     NumberSetting(
         label, rate(value), "x${rate(range.start)}-x${rate(range.endInclusive)}，1 = 正常",
         KeyboardType.Decimal, unparsed, note, memoryHeavy = false,
@@ -724,6 +1059,9 @@ private fun <T> NumberSetting(
 ) {
     var text by remember { mutableStateOf(initial) }
     val invalid = parse(text) == null
+    DisposableEffect(label) {
+        onDispose { unparsed.remove(label) }
+    }
     ControllerTextField(
         value = text,
         onValueChange = {

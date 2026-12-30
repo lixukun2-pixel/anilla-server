@@ -1,0 +1,499 @@
+diff --git a/src/LuaEngine/LuaFunctions.cpp b/src/LuaEngine/LuaFunctions.cpp
+--- a/src/LuaEngine/LuaFunctions.cpp
++++ b/src/LuaEngine/LuaFunctions.cpp
+@@ -195,6 +195,12 @@
+     { "HttpRequest", &LuaGlobalFunctions::HttpRequest },
+     { "SetOwnerHalaa", &LuaGlobalFunctions::SetOwnerHalaa },
+     { "LookupEntry", &LuaGlobalFunctions::LookupEntry },
++    { "AddAuction", &LuaGlobalFunctions::AddAuction },
++    { "AddAuctionBatch", &LuaGlobalFunctions::AddAuctionBatch },
++    { "GetAuctions", &LuaGlobalFunctions::GetAuctions },
++    { "RemoveAuction", &LuaGlobalFunctions::RemoveAuction },
++    { "RemoveAuctionBatch", &LuaGlobalFunctions::RemoveAuctionBatch },
++    { "BuyoutAuction", &LuaGlobalFunctions::BuyoutAuction },
+ 
+     { NULL, NULL }
+ };
+diff --git a/src/LuaEngine/methods/GlobalMethods.h b/src/LuaEngine/methods/GlobalMethods.h
+--- a/src/LuaEngine/methods/GlobalMethods.h
++++ b/src/LuaEngine/methods/GlobalMethods.h
+@@ -10,6 +10,8 @@
+ #include "BindingMap.h"
+ #include "ALEDBCRegistry.h"
+ 
++#include "AchievementMgr.h"
++#include "CharacterCache.h"
+ #include "BanMgr.h"
+ #include "GameTime.h"
+ #include "SharedDefines.h"
+@@ -3582,5 +3584,470 @@
+ 
+         return luaL_error(L, "Invalid DBC name: %s", dbcName);
+     }
++
++    namespace
++    {
++        struct ResolvedAuctionHouse
++        {
++            AuctionHouseId effectiveId = AuctionHouseId::Neutral;
++            AuctionHouseObject* house = nullptr;
++            AuctionHouseEntry const* entry = nullptr;
++        };
++
++        bool ResolveAuctionHouse(uint32 rawHouseId, ResolvedAuctionHouse& out)
++        {
++            AuctionHouseId requested;
++            switch (rawHouseId)
++            {
++                case static_cast<uint32>(AuctionHouseId::Alliance):
++                    requested = AuctionHouseId::Alliance;
++                    break;
++                case static_cast<uint32>(AuctionHouseId::Horde):
++                    requested = AuctionHouseId::Horde;
++                    break;
++                case static_cast<uint32>(AuctionHouseId::Neutral):
++                    requested = AuctionHouseId::Neutral;
++                    break;
++                default:
++                    return false;
++            }
++
++            out.effectiveId = eWorld->getBoolConfig(CONFIG_ALLOW_TWO_SIDE_INTERACTION_AUCTION)
++                ? AuctionHouseId::Neutral
++                : requested;
++            out.house = eAuctionMgr->GetAuctionsMapByHouseId(out.effectiveId);
++            out.entry = AuctionHouseMgr::GetAuctionHouseEntryFromHouse(out.effectiveId);
++            return out.house != nullptr && out.entry != nullptr;
++        }
++
++        uint32 InsertAuctionInTransaction(
++            ResolvedAuctionHouse const& ahCtx,
++            uint32 itemEntry,
++            uint32 count,
++            uint32 startBid,
++            uint32 buyout,
++            uint32 durationSec,
++            uint32 ownerGuidLow,
++            CharacterDatabaseTransaction& trans)
++        {
++            ItemTemplate const* proto = eObjectMgr->GetItemTemplate(itemEntry);
++            if (!proto || proto->GetMaxStackSize() == 0)
++                return 0;
++
++            if (count < 1)
++                count = 1;
++            if (count > proto->GetMaxStackSize())
++                count = proto->GetMaxStackSize();
++            if (startBid < 1)
++                startBid = 1;
++            if (buyout > 0 && buyout < startBid)
++                buyout = startBid;
++            if (durationSec < 60)
++                durationSec = 60;
++
++            Item* item = Item::CreateItem(itemEntry, count);
++            if (!item)
++                return 0;
++
++            ObjectGuid ownerGuid = ownerGuidLow ? MAKE_NEW_GUID(ownerGuidLow, 0, HIGHGUID_PLAYER) : ObjectGuid::Empty;
++
++            AuctionEntry* ah = new AuctionEntry();
++            ah->Id = eObjectMgr->GenerateAuctionID();
++            ah->houseId = ahCtx.effectiveId;
++            ah->item_guid = item->GetGUID();
++            ah->item_template = item->GetEntry();
++            ah->itemCount = item->GetCount();
++            ah->owner = ownerGuid;
++            ah->startbid = startBid;
++            ah->bidder = ObjectGuid::Empty;
++            ah->bid = 0;
++            ah->buyout = buyout;
++            ah->expire_time = GameTime::GetGameTime().count() + static_cast<time_t>(durationSec);
++            ah->deposit = 0;
++            ah->auctionHouseEntry = ahCtx.entry;
++
++            eAuctionMgr->AddAItem(item);
++            ahCtx.house->AddAuction(ah);
++
++            item->SaveToDB(trans);
++            ah->SaveToDB(trans);
++            return ah->Id;
++        }
++    }
++
++    /**
++     * Adds a single auction entry to memory, AuctionHouseSearcher and DB atomically.
++     *
++     * @param uint32 houseId : 2 (Alliance), 6 (Horde), or 7 (Neutral)
++     * @param uint32 itemEntry
++     * @param uint32 count
++     * @param uint32 startBid : copper
++     * @param uint32 buyout : copper (0 = bid-only)
++     * @param uint32 durationSec
++     * @param uint32 ownerGuidLow = 0 : 0 for anonymous AHBot listing
++     * @return uint32 auctionId : created auction ID, or nil on failure
++     */
++    int AddAuction(lua_State* L)
++    {
++        uint32 rawHouseId = ALE::CHECKVAL<uint32>(L, 1);
++        uint32 itemEntry = ALE::CHECKVAL<uint32>(L, 2);
++        uint32 count = ALE::CHECKVAL<uint32>(L, 3, 1);
++        uint32 startBid = ALE::CHECKVAL<uint32>(L, 4);
++        uint32 buyout = ALE::CHECKVAL<uint32>(L, 5, 0);
++        uint32 durationSec = ALE::CHECKVAL<uint32>(L, 6, 43200);
++        uint32 ownerGuidLow = ALE::CHECKVAL<uint32>(L, 7, 0);
++
++        ResolvedAuctionHouse ahCtx;
++        if (!ResolveAuctionHouse(rawHouseId, ahCtx))
++        {
++            lua_pushnil(L);
++            return 1;
++        }
++
++        CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
++        uint32 auctionId = InsertAuctionInTransaction(
++            ahCtx, itemEntry, count, startBid, buyout, durationSec, ownerGuidLow, trans);
++        if (auctionId == 0)
++        {
++            lua_pushnil(L);
++            return 1;
++        }
++
++        CharacterDatabase.CommitTransaction(trans);
++        ALE::Push(L, auctionId);
++        return 1;
++    }
++
++    /**
++     * Adds up to 500 auctions in a single CharacterDatabase transaction.
++     * Each element of `items` is a Lua array: { itemEntry, count, startBid, buyout, durationSec [, ownerGuidLow] }.
++     *
++     * @param uint32 houseId : 2 (Alliance), 6 (Horde), or 7 (Neutral)
++     * @param table items
++     * @return uint32 addedCount
++     */
++    int AddAuctionBatch(lua_State* L)
++    {
++        uint32 rawHouseId = ALE::CHECKVAL<uint32>(L, 1);
++        luaL_checktype(L, 2, LUA_TTABLE);
++
++        ResolvedAuctionHouse ahCtx;
++        if (!ResolveAuctionHouse(rawHouseId, ahCtx))
++        {
++            ALE::Push(L, uint32(0));
++            return 1;
++        }
++
++        size_t len = lua_rawlen(L, 2);
++        if (len == 0)
++        {
++            ALE::Push(L, uint32(0));
++            return 1;
++        }
++        if (len > 500)
++            len = 500;
++
++        CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
++        uint32 added = 0;
++
++        for (size_t i = 1; i <= len; ++i)
++        {
++            lua_rawgeti(L, 2, static_cast<int>(i));
++            if (lua_istable(L, -1))
++            {
++                int rowIdx = lua_gettop(L);
++                auto readField = [&](int col, uint32 defVal) -> uint32
++                {
++                    lua_rawgeti(L, rowIdx, col);
++                    uint32 v = defVal;
++                    if (lua_isnumber(L, -1))
++                    {
++                        lua_Number n = lua_tonumber(L, -1);
++                        if (n > 0)
++                            v = static_cast<uint32>(n);
++                        else if (n == 0)
++                            v = 0;
++                    }
++                    lua_pop(L, 1);
++                    return v;
++                };
++
++                uint32 itemEntry = readField(1, 0);
++                uint32 count = readField(2, 1);
++                uint32 startBid = readField(3, 1);
++                uint32 buyout = readField(4, 0);
++                uint32 durationSec = readField(5, 43200);
++                uint32 ownerGuidLow = readField(6, 0);
++
++                if (itemEntry > 0 && InsertAuctionInTransaction(
++                    ahCtx, itemEntry, count, startBid, buyout, durationSec, ownerGuidLow, trans) > 0)
++                {
++                    ++added;
++                }
++            }
++            lua_pop(L, 1);
++        }
++
++        if (added > 0)
++            CharacterDatabase.CommitTransaction(trans);
++
++        ALE::Push(L, added);
++        return 1;
++    }
++
++    /**
++     * Returns active auctions from in-memory AuctionHouseObject.
++     *
++     * @param uint32 houseId : 2 (Alliance), 6 (Horde), or 7 (Neutral)
++     * @param uint32 ownerFilter = 0 : 0 = all, 1 = bot-only (owner == 0), 2 = player-only (owner > 0)
++     * @return table auctions
++     */
++    int GetAuctions(lua_State* L)
++    {
++        uint32 rawHouseId = ALE::CHECKVAL<uint32>(L, 1);
++        uint32 ownerFilter = ALE::CHECKVAL<uint32>(L, 2, 0);
++
++        ResolvedAuctionHouse ahCtx;
++        lua_newtable(L);
++        if (!ResolveAuctionHouse(rawHouseId, ahCtx))
++            return 1;
++
++        int tblIdx = lua_gettop(L);
++        int outIdx = 0;
++        for (auto const& kv : ahCtx.house->GetAuctions())
++        {
++            AuctionEntry const* auction = kv.second;
++            if (!auction)
++                continue;
++            bool isBot = auction->owner.IsEmpty();
++            if (ownerFilter == 1 && !isBot)
++                continue;
++            if (ownerFilter == 2 && isBot)
++                continue;
++
++            lua_createtable(L, 0, 9);
++            ALE::Push(L, auction->Id);
++            lua_setfield(L, -2, "id");
++            ALE::Push(L, auction->item_template);
++            lua_setfield(L, -2, "entry");
++            ALE::Push(L, auction->itemCount);
++            lua_setfield(L, -2, "count");
++            ALE::Push(L, auction->owner.GetCounter());
++            lua_setfield(L, -2, "owner");
++            ALE::Push(L, auction->startbid);
++            lua_setfield(L, -2, "startBid");
++            ALE::Push(L, auction->bid);
++            lua_setfield(L, -2, "bid");
++            ALE::Push(L, auction->buyout);
++            lua_setfield(L, -2, "buyout");
++            ALE::Push(L, static_cast<uint32>(auction->expire_time));
++            lua_setfield(L, -2, "expireTime");
++            ALE::Push(L, static_cast<uint32>(auction->houseId));
++            lua_setfield(L, -2, "houseId");
++
++            lua_rawseti(L, tblIdx, ++outIdx);
++        }
++        return 1;
++    }
++
++    /**
++     * Removes an auction from memory, searcher, and DB (destroying its item_instance).
++     * Refuses to delete player-owned auctions unless `force` is true.
++     *
++     * @param uint32 houseId
++     * @param uint32 auctionId
++     * @param bool force = false
++     * @return bool removed
++     */
++    int RemoveAuction(lua_State* L)
++    {
++        uint32 rawHouseId = ALE::CHECKVAL<uint32>(L, 1);
++        uint32 auctionId = ALE::CHECKVAL<uint32>(L, 2);
++        bool force = ALE::CHECKVAL<bool>(L, 3, false);
++
++        ResolvedAuctionHouse ahCtx;
++        if (!ResolveAuctionHouse(rawHouseId, ahCtx))
++        {
++            ALE::Push(L, false);
++            return 1;
++        }
++
++        AuctionEntry* auction = ahCtx.house->GetAuction(auctionId);
++        if (!auction || (!force && !auction->owner.IsEmpty()))
++        {
++            ALE::Push(L, false);
++            return 1;
++        }
++
++        CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
++        auction->DeleteFromDB(trans);
++        eAuctionMgr->RemoveAItem(auction->item_guid, true, &trans);
++        ahCtx.house->RemoveAuction(auction);
++        CharacterDatabase.CommitTransaction(trans);
++
++        ALE::Push(L, true);
++        return 1;
++    }
++
++    /**
++     * Removes multiple bot-owned (owner == 0) auctions in a single DB transaction.
++     *
++     * @param uint32 houseId
++     * @param table auctionIds : array of uint32 auction IDs
++     * @return uint32 removedCount
++     */
++    int RemoveAuctionBatch(lua_State* L)
++    {
++        uint32 rawHouseId = ALE::CHECKVAL<uint32>(L, 1);
++        luaL_checktype(L, 2, LUA_TTABLE);
++
++        ResolvedAuctionHouse ahCtx;
++        if (!ResolveAuctionHouse(rawHouseId, ahCtx))
++        {
++            ALE::Push(L, uint32(0));
++            return 1;
++        }
++
++        size_t len = lua_rawlen(L, 2);
++        if (len == 0)
++        {
++            ALE::Push(L, uint32(0));
++            return 1;
++        }
++
++        CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
++        uint32 removed = 0;
++
++        for (size_t i = 1; i <= len; ++i)
++        {
++            lua_rawgeti(L, 2, static_cast<int>(i));
++            if (lua_isnumber(L, -1))
++            {
++                lua_Number n = lua_tonumber(L, -1);
++                if (n > 0)
++                {
++                    uint32 auctionId = static_cast<uint32>(n);
++                    AuctionEntry* auction = ahCtx.house->GetAuction(auctionId);
++                    if (auction && auction->owner.IsEmpty())
++                    {
++                        auction->DeleteFromDB(trans);
++                        eAuctionMgr->RemoveAItem(auction->item_guid, true, &trans);
++                        ahCtx.house->RemoveAuction(auction);
++                        ++removed;
++                    }
++                }
++            }
++            lua_pop(L, 1);
++        }
++
++        if (removed > 0)
++            CharacterDatabase.CommitTransaction(trans);
++
++        ALE::Push(L, removed);
++        return 1;
++    }
++
++    /**
++     * Atomically buys out a player auction on behalf of AHBot (or buyerGuidLow).
++     * Sends official gold mail to the seller (instant or standard delay), refunds any
++     * prior bidder, deletes the auction from memory/searcher/DB, and frees the item.
++     *
++     * @param uint32 houseId
++     * @param uint32 auctionId
++     * @param uint32 buyerGuidLow = 0 : 0 = anonymous AHBot (destroys purchased item cleanly)
++     * @param bool instantMail = true : true = 0-second gold mail delay, false = server MailDeliveryDelay
++     * @return bool bought
++     */
++    int BuyoutAuction(lua_State* L)
++    {
++        uint32 rawHouseId = ALE::CHECKVAL<uint32>(L, 1);
++        uint32 auctionId = ALE::CHECKVAL<uint32>(L, 2);
++        uint32 buyerGuidLow = ALE::CHECKVAL<uint32>(L, 3, 0);
++        bool instantMail = ALE::CHECKVAL<bool>(L, 4, true);
++
++        ResolvedAuctionHouse ahCtx;
++        if (!ResolveAuctionHouse(rawHouseId, ahCtx))
++        {
++            ALE::Push(L, false);
++            return 1;
++        }
++
++        AuctionEntry* auction = ahCtx.house->GetAuction(auctionId);
++        if (!auction)
++        {
++            ALE::Push(L, false);
++            return 1;
++        }
++
++        uint32 price = auction->buyout > 0 ? auction->buyout : (auction->bid > 0 ? auction->bid : auction->startbid);
++        if (price == 0)
++        {
++            ALE::Push(L, false);
++            return 1;
++        }
++
++        ObjectGuid newBidder = buyerGuidLow ? MAKE_NEW_GUID(buyerGuidLow, 0, HIGHGUID_PLAYER) : ObjectGuid::Empty;
++        CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
++
++        if (!auction->bidder.IsEmpty() && auction->bidder != newBidder)
++            eAuctionMgr->SendAuctionOutbiddedMail(auction, price, nullptr, trans);
++
++        auction->bidder = newBidder;
++        auction->bid = price;
++
++        if (!auction->owner.IsEmpty())
++        {
++            if (instantMail)
++            {
++                Player* owner = eObjectAccessor()FindConnectedPlayer(auction->owner);
++                uint32 ownerAccId = owner ? owner->GetSession()->GetAccountId() : sCharacterCache->GetCharacterAccountIdByGuid(auction->owner);
++                if (owner || ownerAccId)
++                {
++                    uint32 cut = auction->GetAuctionCut();
++                    uint32 gross = auction->bid + auction->deposit;
++                    uint32 profit = gross > cut ? (gross - cut) : 0;
++
++                    if (owner)
++                    {
++                        owner->UpdateAchievementCriteria(ACHIEVEMENT_CRITERIA_TYPE_GOLD_EARNED_BY_AUCTIONS, profit);
++                        owner->UpdateAchievementCriteria(ACHIEVEMENT_CRITERIA_TYPE_HIGHEST_AUCTION_SOLD, auction->bid);
++                        owner->GetSession()->SendAuctionOwnerNotification(auction);
++                    }
++                    else
++                    {
++                        sAchievementMgr->UpdateAchievementCriteriaForOfflinePlayer(auction->owner.GetCounter(), ACHIEVEMENT_CRITERIA_TYPE_GOLD_EARNED_BY_AUCTIONS, profit);
++                        sAchievementMgr->UpdateAchievementCriteriaForOfflinePlayer(auction->owner.GetCounter(), ACHIEVEMENT_CRITERIA_TYPE_HIGHEST_AUCTION_SOLD, auction->bid);
++                    }
++
++                    MailDraft(auction->BuildAuctionMailSubject(AUCTION_SUCCESSFUL),
++                              AuctionEntry::BuildAuctionMailBody(auction->bidder, auction->bid, auction->buyout, auction->deposit, cut))
++                        .AddMoney(profit)
++                        .SendMailTo(trans, MailReceiver(owner, auction->owner.GetCounter()), auction, MAIL_CHECK_MASK_COPIED, 0);
++                }
++            }
++            else
++            {
++                eAuctionMgr->SendAuctionSalePendingMail(auction, trans);
++                eAuctionMgr->SendAuctionSuccessfulMail(auction, trans);
++            }
++        }
++
++        if (!newBidder.IsEmpty())
++        {
++            eAuctionMgr->SendAuctionWonMail(auction, trans);
++            eAuctionMgr->RemoveAItem(auction->item_guid);
++        }
++        else
++        {
++            eAuctionMgr->RemoveAItem(auction->item_guid, true, &trans);
++        }
++
++        auction->DeleteFromDB(trans);
++        ahCtx.house->RemoveAuction(auction);
++        CharacterDatabase.CommitTransaction(trans);
++
++        ALE::Push(L, true);
++        return 1;
++    }
+ }
+ #endif

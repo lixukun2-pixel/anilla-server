@@ -151,6 +151,9 @@ class WorldServer(context: Context, private val native: NativeRuntime, private v
         native.copyAssets(assets + "mod_dungeon_clear.conf.dist", dungeonClearDist)
         native.copyAssets(assets + "mod_llm_chatter.conf.dist", llmChatterDist)
         native.copyAssets(assets + "lua_scripts", File(root, "lua_scripts"))
+        val ahBotOverrides = File(root, "lua_scripts/ahbot/01_ahbot_overrides.lua")
+        ahBotOverrides.parentFile?.mkdirs()
+        ahBotOverrides.writeText(settings.ahBot.renderLuaOverrides())
 
         // Infrastructure last: these are the app's, whatever the settings say.
         val moduleNeeds = if (settings.progression.enabled) mapOf("EnablePlayerSettings" to "1") else emptyMap()

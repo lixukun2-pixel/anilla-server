@@ -22,9 +22,10 @@ data class RealmSettings(
     val autoBalance: AutoBalanceConfig = AutoBalanceConfig.DEFAULT,
     val progression: IndividualProgressionConfig = IndividualProgressionConfig.DEFAULT,
     val llmChatter: LlmChatterConfig = LlmChatterConfig.DEFAULT,
+    val ahBot: AhBotConfig = AhBotConfig.DEFAULT,
 ) {
     fun errors(): List<String> =
-        world.errors() + bots.errors() + autoBalance.errors() + progression.errors() + llmChatter.errors() + buildList {
+        world.errors() + bots.errors() + autoBalance.errors() + progression.errors() + llmChatter.errors() + ahBot.errors() + buildList {
             if (bots.maxLevel > world.maxPlayerLevel) {
                 add("${PlayerbotsConfig.MAX_LEVEL} must not exceed ${WorldConfig.MAX_PLAYER_LEVEL}")
             }
@@ -86,15 +87,48 @@ class RealmSettingsStore(context: Context) {
                 put(float(HONOR), w.honor, dw.honor)
                 put(float(REPUTATION), w.reputation, dw.reputation)
                 put(int(SKILL_GAIN_KEYS.first()), w.skillGain, dw.skillGain)
+                put(float(TALENT_RATE), w.talentRate, dw.talentRate)
+                put(float(MOVE_SPEED_PLAYER), w.moveSpeedPlayer, dw.moveSpeedPlayer)
+                put(float(REPAIR_COST), w.repairCost, dw.repairCost)
+                put(float(CREATURE_HP_KEYS.first()), w.creatureHp, dw.creatureHp)
+                put(float(CREATURE_DAMAGE_KEYS.first()), w.creatureDamage, dw.creatureDamage)
+
                 put(int(MAX_PLAYER_LEVEL), w.maxPlayerLevel, dw.maxPlayerLevel)
                 put(int(START_PLAYER_LEVEL), w.startPlayerLevel, dw.startPlayerLevel)
                 put(int(START_HEROIC_PLAYER_LEVEL), w.startHeroicPlayerLevel, dw.startHeroicPlayerLevel)
+                put(int(MIN_LEVEL_HEROIC_CHAR), w.minLevelForHeroicCharacter, dw.minLevelForHeroicCharacter)
+                put(int(HEROIC_CHARS_PER_REALM), w.heroicCharactersPerRealm, dw.heroicCharactersPerRealm)
                 put(int(START_PLAYER_MONEY), w.startGold, dw.startGold)
+                put(int(MAX_PRIMARY_TRADE_SKILL), w.maxPrimaryTradeSkill, dw.maxPrimaryTradeSkill)
+                put(int(MIN_DUAL_SPEC_LEVEL), w.minDualSpecLevel, dw.minDualSpecLevel)
+                put(bool(NO_RESET_TALENTS_COST), w.noResetTalentsCost, dw.noResetTalentsCost)
+                put(bool(ALWAYS_MAX_WEAPON_SKILL), w.alwaysMaxWeaponSkill, dw.alwaysMaxWeaponSkill)
+                put(bool(ALWAYS_MAX_SKILL_FOR_LEVEL), w.alwaysMaxSkillForLevel, dw.alwaysMaxSkillForLevel)
+                put(int(SKIP_CINEMATICS), w.skipCinematics, dw.skipCinematics)
+                put(bool(START_MAPS_EXPLORED), w.startMapsExplored, dw.startMapsExplored)
                 put(bool(ALL_FLIGHT_PATHS), w.allFlightPaths, dw.allFlightPaths)
                 put(int(INSTANT_FLIGHT_PATHS), w.instantFlightPaths, dw.instantFlightPaths)
+                put(int(DURABILITY_LOSS_ON_DEATH), w.durabilityLossOnDeath, dw.durabilityLossOnDeath)
+                put(int(DEATH_SICKNESS_LEVEL), w.deathSicknessLevel, dw.deathSicknessLevel)
+                put(bool(QUESTS_IGNORE_RAID), w.questsIgnoreRaid, dw.questsIgnoreRaid)
+
+                put(int(GAME_TYPE), w.gameType, dw.gameType)
+                put(int(MAIL_DELIVERY_DELAY), w.mailDeliveryDelay, dw.mailDeliveryDelay)
+                put(int(MIN_PETITION_SIGNS), w.minPetitionSigns, dw.minPetitionSigns)
+                put(float(AUCTION_CUT), w.auctionCut, dw.auctionCut)
+                put(float(AUCTION_DEPOSIT), w.auctionDeposit, dw.auctionDeposit)
+                put(bool(TWO_SIDE_CHAT_KEYS.first()), w.allowTwoSideChat, dw.allowTwoSideChat)
+                put(bool(TWO_SIDE_GROUP), w.allowTwoSideGroup, dw.allowTwoSideGroup)
+                put(bool(TWO_SIDE_GUILD), w.allowTwoSideGuild, dw.allowTwoSideGuild)
+                put(bool(TWO_SIDE_AUCTION), w.allowTwoSideAuction, dw.allowTwoSideAuction)
+
                 put(bool(INSTANCE_IGNORE_LEVEL), w.instanceIgnoreLevel, dw.instanceIgnoreLevel)
                 put(bool(INSTANCE_IGNORE_RAID), w.instanceIgnoreRaid, dw.instanceIgnoreRaid)
+                put(int(ACCOUNT_INSTANCES_PER_HOUR), w.accountInstancesPerHour, dw.accountInstancesPerHour)
+                put(bool(INSTANCE_SHARED_NORMAL_HEROIC_ID), w.instanceSharedNormalHeroicId, dw.instanceSharedNormalHeroicId)
                 put(int(INSTANCE_RESET_HOUR), w.instanceResetHour, dw.instanceResetHour)
+                put(bool(BG_CAST_DESERTER), w.bgCastDeserter, dw.bgCastDeserter)
+                put(bool(BG_GIVE_XP_FOR_KILLS), w.bgGiveXpForKills, dw.bgGiveXpForKills)
                 put(int(WINTERGRASP), w.wintergrasp, dw.wintergrasp)
                 put(int(VISIBILITY_CONTINENTS), w.visibilityContinents, dw.visibilityContinents)
                 put(int(VISIBILITY_INSTANCES), w.visibilityInstances, dw.visibilityInstances)
@@ -178,6 +212,26 @@ class RealmSettingsStore(context: Context) {
                 put(bool(MEMORY_ENABLE), l.memoryAndBackstory, dl.memoryAndBackstory)
                 put(bool(LETTERS_ENABLE), l.lettersAndRumors, dl.lettersAndRumors)
             }
+            val ah = settings.ahBot
+            val dah = AhBotConfig.DEFAULT
+            with(AhBotConfig) {
+                put(bool(KEY_ENABLED), ah.enabled, dah.enabled)
+                put(str(KEY_TIER), ah.tier, dah.tier)
+                put(bool(KEY_ACTIVE_FACTION_ONLY), ah.activeFactionOnly, dah.activeFactionOnly)
+                put(bool(KEY_PAUSE_WHEN_IDLE), ah.pauseWhenIdle, dah.pauseWhenIdle)
+                put(bool(KEY_DEFER_IN_INSTANCE), ah.deferInInstance, dah.deferInInstance)
+                put(bool(KEY_STAPLES_RESIDENT), ah.staplesResident, dah.staplesResident)
+                put(float(KEY_LIST_MIN), ah.listPriceMinMult, dah.listPriceMinMult)
+                put(float(KEY_LIST_MAX), ah.listPriceMaxMult, dah.listPriceMaxMult)
+                put(bool(KEY_BUYER_ENABLED), ah.buyerEnabled, dah.buyerEnabled)
+                put(bool(KEY_INSTANT_GOLD_MAIL), ah.instantGoldMail, dah.instantGoldMail)
+                put(int(KEY_MIN_WAIT), ah.minWaitSec, dah.minWaitSec)
+                put(float(KEY_INSTANT_RATIO), ah.instantBuyMaxRatio, dah.instantBuyMaxRatio)
+                put(float(KEY_NORMAL_RATIO), ah.normalBuyMaxRatio, dah.normalBuyMaxRatio)
+                put(float(KEY_OVERPRICE_RATIO), ah.overpriceMaxRatio, dah.overpriceMaxRatio)
+                put(bool(KEY_ALLOW_BID_ONLY), ah.allowBidOnlyBuy, dah.allowBidOnlyBuy)
+                put(bool(KEY_BUY_POOR), ah.buyPoorQuality, dah.buyPoorQuality)
+            }
         }
 
         fun decode(prefs: Preferences): RealmSettings {
@@ -193,15 +247,45 @@ class RealmSettingsStore(context: Context) {
                     honor = prefs[float(HONOR)] ?: dw.honor,
                     reputation = prefs[float(REPUTATION)] ?: dw.reputation,
                     skillGain = prefs[int(SKILL_GAIN_KEYS.first())] ?: dw.skillGain,
+                    talentRate = prefs[float(TALENT_RATE)] ?: dw.talentRate,
+                    moveSpeedPlayer = prefs[float(MOVE_SPEED_PLAYER)] ?: dw.moveSpeedPlayer,
+                    repairCost = prefs[float(REPAIR_COST)] ?: dw.repairCost,
+                    creatureHp = prefs[float(CREATURE_HP_KEYS.first())] ?: dw.creatureHp,
+                    creatureDamage = prefs[float(CREATURE_DAMAGE_KEYS.first())] ?: dw.creatureDamage,
                     maxPlayerLevel = prefs[int(MAX_PLAYER_LEVEL)] ?: dw.maxPlayerLevel,
                     startPlayerLevel = prefs[int(START_PLAYER_LEVEL)] ?: dw.startPlayerLevel,
                     startHeroicPlayerLevel = prefs[int(START_HEROIC_PLAYER_LEVEL)] ?: dw.startHeroicPlayerLevel,
+                    minLevelForHeroicCharacter = prefs[int(MIN_LEVEL_HEROIC_CHAR)] ?: dw.minLevelForHeroicCharacter,
+                    heroicCharactersPerRealm = prefs[int(HEROIC_CHARS_PER_REALM)] ?: dw.heroicCharactersPerRealm,
                     startGold = prefs[int(START_PLAYER_MONEY)] ?: dw.startGold,
+                    maxPrimaryTradeSkill = prefs[int(MAX_PRIMARY_TRADE_SKILL)] ?: dw.maxPrimaryTradeSkill,
+                    minDualSpecLevel = prefs[int(MIN_DUAL_SPEC_LEVEL)] ?: dw.minDualSpecLevel,
+                    noResetTalentsCost = prefs[bool(NO_RESET_TALENTS_COST)] ?: dw.noResetTalentsCost,
+                    alwaysMaxWeaponSkill = prefs[bool(ALWAYS_MAX_WEAPON_SKILL)] ?: dw.alwaysMaxWeaponSkill,
+                    alwaysMaxSkillForLevel = prefs[bool(ALWAYS_MAX_SKILL_FOR_LEVEL)] ?: dw.alwaysMaxSkillForLevel,
+                    skipCinematics = prefs[int(SKIP_CINEMATICS)] ?: dw.skipCinematics,
+                    startMapsExplored = prefs[bool(START_MAPS_EXPLORED)] ?: dw.startMapsExplored,
                     allFlightPaths = prefs[bool(ALL_FLIGHT_PATHS)] ?: dw.allFlightPaths,
                     instantFlightPaths = prefs[int(INSTANT_FLIGHT_PATHS)] ?: dw.instantFlightPaths,
+                    durabilityLossOnDeath = prefs[int(DURABILITY_LOSS_ON_DEATH)] ?: dw.durabilityLossOnDeath,
+                    deathSicknessLevel = prefs[int(DEATH_SICKNESS_LEVEL)] ?: dw.deathSicknessLevel,
+                    questsIgnoreRaid = prefs[bool(QUESTS_IGNORE_RAID)] ?: dw.questsIgnoreRaid,
+                    gameType = prefs[int(GAME_TYPE)] ?: dw.gameType,
+                    mailDeliveryDelay = prefs[int(MAIL_DELIVERY_DELAY)] ?: dw.mailDeliveryDelay,
+                    minPetitionSigns = prefs[int(MIN_PETITION_SIGNS)] ?: dw.minPetitionSigns,
+                    auctionCut = prefs[float(AUCTION_CUT)] ?: dw.auctionCut,
+                    auctionDeposit = prefs[float(AUCTION_DEPOSIT)] ?: dw.auctionDeposit,
+                    allowTwoSideChat = prefs[bool(TWO_SIDE_CHAT_KEYS.first())] ?: dw.allowTwoSideChat,
+                    allowTwoSideGroup = prefs[bool(TWO_SIDE_GROUP)] ?: dw.allowTwoSideGroup,
+                    allowTwoSideGuild = prefs[bool(TWO_SIDE_GUILD)] ?: dw.allowTwoSideGuild,
+                    allowTwoSideAuction = prefs[bool(TWO_SIDE_AUCTION)] ?: dw.allowTwoSideAuction,
                     instanceIgnoreLevel = prefs[bool(INSTANCE_IGNORE_LEVEL)] ?: dw.instanceIgnoreLevel,
                     instanceIgnoreRaid = prefs[bool(INSTANCE_IGNORE_RAID)] ?: dw.instanceIgnoreRaid,
+                    accountInstancesPerHour = prefs[int(ACCOUNT_INSTANCES_PER_HOUR)] ?: dw.accountInstancesPerHour,
+                    instanceSharedNormalHeroicId = prefs[bool(INSTANCE_SHARED_NORMAL_HEROIC_ID)] ?: dw.instanceSharedNormalHeroicId,
                     instanceResetHour = prefs[int(INSTANCE_RESET_HOUR)] ?: dw.instanceResetHour,
+                    bgCastDeserter = prefs[bool(BG_CAST_DESERTER)] ?: dw.bgCastDeserter,
+                    bgGiveXpForKills = prefs[bool(BG_GIVE_XP_FOR_KILLS)] ?: dw.bgGiveXpForKills,
                     wintergrasp = prefs[int(WINTERGRASP)] ?: dw.wintergrasp,
                     visibilityContinents = prefs[int(VISIBILITY_CONTINENTS)] ?: dw.visibilityContinents,
                     visibilityInstances = prefs[int(VISIBILITY_INSTANCES)] ?: dw.visibilityInstances,
@@ -292,7 +376,28 @@ class RealmSettingsStore(context: Context) {
                     lettersAndRumors = prefs[bool(LETTERS_ENABLE)] ?: dl.lettersAndRumors,
                 )
             }
-            return RealmSettings(world, bots, autoBalance, progression, llmChatter)
+            val dah = AhBotConfig.DEFAULT
+            val ahBot = with(AhBotConfig) {
+                AhBotConfig(
+                    enabled = prefs[bool(KEY_ENABLED)] ?: dah.enabled,
+                    tier = prefs[str(KEY_TIER)] ?: dah.tier,
+                    activeFactionOnly = prefs[bool(KEY_ACTIVE_FACTION_ONLY)] ?: dah.activeFactionOnly,
+                    pauseWhenIdle = prefs[bool(KEY_PAUSE_WHEN_IDLE)] ?: dah.pauseWhenIdle,
+                    deferInInstance = prefs[bool(KEY_DEFER_IN_INSTANCE)] ?: dah.deferInInstance,
+                    staplesResident = prefs[bool(KEY_STAPLES_RESIDENT)] ?: dah.staplesResident,
+                    listPriceMinMult = prefs[float(KEY_LIST_MIN)] ?: dah.listPriceMinMult,
+                    listPriceMaxMult = prefs[float(KEY_LIST_MAX)] ?: dah.listPriceMaxMult,
+                    buyerEnabled = prefs[bool(KEY_BUYER_ENABLED)] ?: dah.buyerEnabled,
+                    instantGoldMail = prefs[bool(KEY_INSTANT_GOLD_MAIL)] ?: dah.instantGoldMail,
+                    minWaitSec = prefs[int(KEY_MIN_WAIT)] ?: dah.minWaitSec,
+                    instantBuyMaxRatio = prefs[float(KEY_INSTANT_RATIO)] ?: dah.instantBuyMaxRatio,
+                    normalBuyMaxRatio = prefs[float(KEY_NORMAL_RATIO)] ?: dah.normalBuyMaxRatio,
+                    overpriceMaxRatio = prefs[float(KEY_OVERPRICE_RATIO)] ?: dah.overpriceMaxRatio,
+                    allowBidOnlyBuy = prefs[bool(KEY_ALLOW_BID_ONLY)] ?: dah.allowBidOnlyBuy,
+                    buyPoorQuality = prefs[bool(KEY_BUY_POOR)] ?: dah.buyPoorQuality,
+                )
+            }
+            return RealmSettings(world, bots, autoBalance, progression, llmChatter, ahBot)
         }
 
         private fun int(key: String) = intPreferencesKey(key)

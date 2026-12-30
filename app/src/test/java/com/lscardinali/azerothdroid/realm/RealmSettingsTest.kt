@@ -23,8 +23,20 @@ class RealmSettingsTest {
 
     private val changed = RealmSettings(
         world = WorldConfig(
-            xpKill = 3f, xpQuest = 2.5f, restXp = 4f, itemDrop = 2f, skillGain = 2, maxPlayerLevel = 70,
-            startGold = 5, instantFlightPaths = 2, instanceIgnoreRaid = true, wintergrasp = 2, visibilityContinents = 60,
+            xpKill = 3f, xpQuest = 2.5f, restXp = 4f, itemDrop = 2f, skillGain = 2,
+            talentRate = 2f, moveSpeedPlayer = 1.5f, repairCost = 0f, creatureHp = 0.8f, creatureDamage = 0.75f,
+            maxPlayerLevel = 70, startPlayerLevel = 10, startHeroicPlayerLevel = 60,
+            minLevelForHeroicCharacter = 0, heroicCharactersPerRealm = 5, startGold = 5,
+            maxPrimaryTradeSkill = 11, minDualSpecLevel = 20, noResetTalentsCost = true,
+            alwaysMaxWeaponSkill = true, alwaysMaxSkillForLevel = true, skipCinematics = 2,
+            startMapsExplored = true, allFlightPaths = true, instantFlightPaths = 2,
+            durabilityLossOnDeath = 0, deathSicknessLevel = 81, questsIgnoreRaid = true,
+            gameType = 1, mailDeliveryDelay = 0, minPetitionSigns = 0, auctionCut = 0f, auctionDeposit = 0f,
+            allowTwoSideChat = true, allowTwoSideGroup = true, allowTwoSideGuild = true, allowTwoSideAuction = true,
+            instanceIgnoreLevel = true, instanceIgnoreRaid = true, accountInstancesPerHour = 20,
+            instanceSharedNormalHeroicId = false, instanceResetHour = 6,
+            bgCastDeserter = false, bgGiveXpForKills = true,
+            wintergrasp = 0, visibilityContinents = 60, visibilityInstances = 80,
         ),
         bots = PlayerbotsConfig.MODEST.copy(
             randomBotsEnabled = true, minRandomBots = 20, maxRandomBots = 40, maxLevel = 70,
@@ -52,6 +64,24 @@ class RealmSettingsTest {
             bgChatter = true,
             memoryAndBackstory = false,
             lettersAndRumors = true,
+        ),
+        ahBot = AhBotConfig(
+            enabled = false,
+            tier = AhBotConfig.TIER_MEGA,
+            activeFactionOnly = false,
+            pauseWhenIdle = false,
+            deferInInstance = false,
+            staplesResident = false,
+            listPriceMinMult = 0.85f,
+            listPriceMaxMult = 1.45f,
+            buyerEnabled = false,
+            instantGoldMail = false,
+            minWaitSec = 60,
+            instantBuyMaxRatio = 0.80f,
+            normalBuyMaxRatio = 1.10f,
+            overpriceMaxRatio = 1.50f,
+            allowBidOnlyBuy = false,
+            buyPoorQuality = true,
         ),
     )
 
@@ -199,7 +229,19 @@ class RealmSettingsTest {
         assertEquals("4", world["Rate.Rest.Offline.InWilderness"])
         assertEquals("2", world["Rate.Drop.Item.Artifact"])
         assertEquals("2", world["SkillGain.Defense"])
+        assertEquals("2", world["Rate.Talent"])
+        assertEquals("1.5", world["Rate.MoveSpeed.Player"])
+        assertEquals("0", world["Rate.RepairCost"])
+        assertEquals("0.8", world["Rate.Creature.Elite.WORLDBOSS.HP"])
+        assertEquals("0.75", world["Rate.Creature.Normal.Damage"])
         assertEquals("50000", world["StartPlayerMoney"])
+        assertEquals("11", world["MaxPrimaryTradeSkill"])
+        assertEquals("0", world["MailDeliveryDelay"])
+        assertEquals("0", world["MinPetitionSigns"])
+        assertEquals("1", world["AllowTwoSide.Interaction.Channel"])
+        assertEquals("1", world["AllowTwoSide.Interaction.Auction"])
+        assertEquals("20", world["AccountInstancesPerHour"])
+        assertEquals("0", world["Instance.SharedNormalHeroicId"])
         assertEquals("0,1", changed.bots.overrides()["Playerbots.RandomBotMaps"])
     }
 
@@ -231,6 +273,13 @@ class RealmSettingsTest {
         assertTrue(errors(RealmSettings(WorldConfig(maxPlayerLevel = 60, startHeroicPlayerLevel = 61))).contains("StartHeroicPlayerLevel"))
         assertTrue(errors(RealmSettings(WorldConfig(maxPlayerLevel = 101))).contains("MaxPlayerLevel must be 1-100"))
         assertTrue(errors(RealmSettings(WorldConfig(xpKill = Float.NaN))).contains("Rate.XP.Kill"))
+        assertTrue(errors(RealmSettings(WorldConfig(talentRate = 0.5f))).contains("Rate.Talent"))
+        assertTrue(errors(RealmSettings(WorldConfig(moveSpeedPlayer = 0.1f))).contains("Rate.MoveSpeed.Player"))
+        assertTrue(errors(RealmSettings(WorldConfig(creatureHp = 0f))).contains("Rate.Creature.Normal.HP"))
+        assertTrue(errors(RealmSettings(WorldConfig(maxPrimaryTradeSkill = 12))).contains("MaxPrimaryTradeSkill"))
+        assertTrue(errors(RealmSettings(WorldConfig(gameType = 99))).contains("GameType"))
+        assertTrue(errors(RealmSettings(WorldConfig(minPetitionSigns = 10))).contains("MinPetitionSigns"))
+        assertTrue(errors(RealmSettings(WorldConfig(accountInstancesPerHour = 0))).contains("AccountInstancesPerHour"))
         assertTrue(errors(RealmSettings(WorldConfig(visibilityContinents = 30))).contains("Visibility.Distance.Continents"))
         assertTrue(errors(RealmSettings(autoBalance = AutoBalanceConfig(minPlayers = 0))).contains("AutoBalance.MinPlayers"))
         assertTrue(errors(RealmSettings(progression = IndividualProgressionConfig(progressionLimit = 5, startingProgression = 8))).contains("must not exceed"))
@@ -239,5 +288,22 @@ class RealmSettingsTest {
         assertTrue(errors(RealmSettings(llmChatter = LlmChatterConfig(enabled = true, apiKey = "k", baseUrl = "ftp://bad"))).contains("http://"))
         assertEquals(emptyList<String>(), RealmSettings(llmChatter = LlmChatterConfig(enabled = true, provider = "ollama", baseUrl = "http://192.168.1.10:11434", apiKey = "", model = "qwen3:4b")).errors())
         assertEquals(emptyList<String>(), RealmSettings(llmChatter = LlmChatterConfig(enabled = true, provider = "openai_compatible", baseUrl = "http://192.168.1.10:8080/v1", apiKey = "", model = "local-model")).errors())
+        assertTrue(errors(RealmSettings(ahBot = AhBotConfig(tier = "invalid"))).contains(AhBotConfig.KEY_TIER))
+        assertTrue(errors(RealmSettings(ahBot = AhBotConfig(listPriceMinMult = 1.4f, listPriceMaxMult = 1.1f))).contains(AhBotConfig.KEY_LIST_MIN))
+        assertTrue(errors(RealmSettings(ahBot = AhBotConfig(minWaitSec = 5))).contains(AhBotConfig.KEY_MIN_WAIT))
+        assertTrue(errors(RealmSettings(ahBot = AhBotConfig(instantBuyMaxRatio = 1.2f, normalBuyMaxRatio = 1.0f))).contains(AhBotConfig.KEY_INSTANT_RATIO))
+        assertTrue(errors(RealmSettings(ahBot = AhBotConfig(normalBuyMaxRatio = 1.5f, overpriceMaxRatio = 1.2f))).contains(AhBotConfig.KEY_NORMAL_RATIO))
+    }
+
+    @Test
+    fun ahBotRendersLuaOverrides() {
+        val lua = changed.ahBot.renderLuaOverrides()
+        assertTrue(lua.contains("Enabled = false"))
+        assertTrue(lua.contains("Tier = \"mega\""))
+        assertTrue(lua.contains("ListPriceMinMult = 0.85"))
+        assertTrue(lua.contains("ListPriceMaxMult = 1.45"))
+        assertTrue(lua.contains("InstantGoldMail = false"))
+        assertTrue(lua.contains("MinWaitSec = 60"))
+        assertTrue(lua.contains("OverpriceMaxRatio = 1.50"))
     }
 }
