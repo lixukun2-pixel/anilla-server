@@ -134,4 +134,74 @@ data class IndividualProgressionConfig(
     }
 }
 
+/**
+ * mod-transmog: equipment appearance transmogrification and account-wide appearance collection.
+ * Compiled in, on by default; rendered over transmog.conf.dist.
+ */
+data class TransmogConfig(
+    val enabled: Boolean = true,
+    /** Legion-style account-wide appearance wardrobe unlocked on equip/quest/vendor sell. */
+    val useCollectionSystem: Boolean = true,
+    /** Allows hiding equipped armor slots via transmog (free by dist default). */
+    val allowHiddenTransmog: Boolean = true,
+    /** Multiplier for transmog gold cost (0 = free, 1.0 = dist default). */
+    val scaledCostModifier: Float = 1.0f,
+    /** Enables saving and applying custom transmog outfit sets. */
+    val enableSets: Boolean = true,
+    /** Allows mixing armor types (e.g. plate to cloth). */
+    val allowMixedArmorTypes: Boolean = false,
+    /** Allows main-hand and off-hand weapons to transmog interchangeably. */
+    val allowMixedWeaponHandedness: Boolean = false,
+    /** Allows legendary items to be used as transmog source or target. */
+    val allowLegendary: Boolean = false,
+    /** Allows common (white) and poor (gray) quality cosmetic items. */
+    val allowCommonAndPoor: Boolean = false,
+    /** Ignores class restrictions on source appearances. */
+    val ignoreReqClass: Boolean = false,
+    /** Ignores race and level restrictions on source appearances. */
+    val ignoreReqRaceAndLevel: Boolean = false,
+) {
+    fun overrides(): Map<String, String> = mapOf(
+        ENABLE to flag(enabled),
+        USE_COLLECTION_SYSTEM to flag(useCollectionSystem),
+        ALLOW_HIDDEN to flag(allowHiddenTransmog),
+        SCALED_COST_MODIFIER to scaledCostModifier.toString(),
+        ENABLE_SETS to flag(enableSets),
+        ALLOW_MIXED_ARMOR to flag(allowMixedArmorTypes),
+        ALLOW_MIXED_WEAPON_HANDEDNESS to flag(allowMixedWeaponHandedness),
+        ALLOW_LEGENDARY to flag(allowLegendary),
+        ALLOW_COMMON to flag(allowCommonAndPoor),
+        ALLOW_POOR to flag(allowCommonAndPoor),
+        IGNORE_REQ_CLASS to flag(ignoreReqClass),
+        IGNORE_REQ_RACE to flag(ignoreReqRaceAndLevel),
+        IGNORE_REQ_LEVEL to flag(ignoreReqRaceAndLevel),
+    )
+
+    fun errors(): List<String> = buildList {
+        if (scaledCostModifier.isNaN() || scaledCostModifier !in COST_RANGE) {
+            add("$SCALED_COST_MODIFIER must be ${COST_RANGE.start}-${COST_RANGE.endInclusive}")
+        }
+    }
+
+    companion object {
+        const val ENABLE = "Transmogrification.Enable"
+        const val USE_COLLECTION_SYSTEM = "Transmogrification.UseCollectionSystem"
+        const val ALLOW_HIDDEN = "Transmogrification.AllowHiddenTransmog"
+        const val SCALED_COST_MODIFIER = "Transmogrification.ScaledCostModifier"
+        const val ENABLE_SETS = "Transmogrification.EnableSets"
+        const val ALLOW_MIXED_ARMOR = "Transmogrification.AllowMixedArmorTypes"
+        const val ALLOW_MIXED_WEAPON_HANDEDNESS = "Transmogrification.AllowMixedWeaponHandedness"
+        const val ALLOW_LEGENDARY = "Transmogrification.AllowLegendary"
+        const val ALLOW_COMMON = "Transmogrification.AllowCommon"
+        const val ALLOW_POOR = "Transmogrification.AllowPoor"
+        const val IGNORE_REQ_CLASS = "Transmogrification.IgnoreReqClass"
+        const val IGNORE_REQ_RACE = "Transmogrification.IgnoreReqRace"
+        const val IGNORE_REQ_LEVEL = "Transmogrification.IgnoreReqLevel"
+
+        val COST_RANGE = 0f..10f
+
+        val DEFAULT = TransmogConfig()
+    }
+}
+
 private fun flag(on: Boolean) = if (on) "1" else "0"

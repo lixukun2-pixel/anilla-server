@@ -62,6 +62,7 @@ import com.lscardinali.azerothdroid.realm.LlmChatterConfig
 import com.lscardinali.azerothdroid.realm.PlayerbotsConfig
 import com.lscardinali.azerothdroid.realm.RealmSettings
 import com.lscardinali.azerothdroid.realm.RealmSettingsStore
+import com.lscardinali.azerothdroid.realm.TransmogConfig
 import com.lscardinali.azerothdroid.realm.WorldConfig
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -176,6 +177,7 @@ fun SettingsScreen(modifier: Modifier, primaryFocus: FocusRequester, realmRunnin
                         }
                     }
                     SettingsSection.Modules -> {
+                        TransmogCard(current.transmog, unparsed) { draft = current.copy(transmog = it) }
                         AutoBalanceCard(current.autoBalance, unparsed) { draft = current.copy(autoBalance = it) }
                         ProgressionCard(current.progression, progressionInstalled, unparsed) { draft = current.copy(progression = it) }
                     }
@@ -888,6 +890,70 @@ private fun AhBotBuyerCard(config: AhBotConfig, unparsed: SnapshotStateMap<Strin
             "建议关闭，防止刷怪灰装直接倾销拍卖行",
             config.buyPoorQuality,
         ) { onChange(config.copy(buyPoorQuality = it)) }
+    }
+}
+
+@Composable
+private fun TransmogCard(config: TransmogConfig, unparsed: SnapshotStateMap<String, Boolean>, onChange: (TransmogConfig) -> Unit) {
+    SettingsCard("幻化") {
+        Toggle(
+            "启用装备幻化",
+            "mod-transmog：装备外观幻化与收藏衣柜（可使用炉石召唤随身幻化师）",
+            config.enabled,
+        ) { onChange(config.copy(enabled = it)) }
+        if (!config.enabled) return@SettingsCard
+        Toggle(
+            "衣柜外观收藏模式",
+            "穿过的装备、任务奖励与卖店物品自动解锁外观，无需占背包",
+            config.useCollectionSystem,
+        ) { onChange(config.copy(useCollectionSystem = it)) }
+        Toggle(
+            "允许隐藏部位装备",
+            "可将肩膀、腰带、护腕等任意装备部位幻化为隐藏外观（免费）",
+            config.allowHiddenTransmog,
+        ) { onChange(config.copy(allowHiddenTransmog = it)) }
+        RateSetting(
+            "幻化金币费用倍率",
+            config.scaledCostModifier,
+            unparsed,
+            range = TransmogConfig.COST_RANGE,
+            note = "0 = 免费幻化，1 = 原版费用",
+        ) { onChange(config.copy(scaledCostModifier = it)) }
+        Toggle(
+            "启用套装方案保存",
+            "允许保存并一键套用自定义幻化套装（最多 10 套）",
+            config.enableSets,
+        ) { onChange(config.copy(enableSets = it)) }
+        Toggle(
+            "允许跨甲种幻化",
+            "如板甲幻化为布甲/皮甲/锁甲外观",
+            config.allowMixedArmorTypes,
+        ) { onChange(config.copy(allowMixedArmorTypes = it)) }
+        Toggle(
+            "忽略武器主/副手限制",
+            "主手与副手武器外观可互换",
+            config.allowMixedWeaponHandedness,
+        ) { onChange(config.copy(allowMixedWeaponHandedness = it)) }
+        Toggle(
+            "允许幻化橙装 (传说品质)",
+            "开启后风剑、蛋刀、橙斧等传说装备也可参与幻化",
+            config.allowLegendary,
+        ) { onChange(config.copy(allowLegendary = it)) }
+        Toggle(
+            "允许幻化白装与灰装",
+            "可将白色/灰色休闲外观（如节日帽子、衬衣）加入幻化",
+            config.allowCommonAndPoor,
+        ) { onChange(config.copy(allowCommonAndPoor = it)) }
+        Toggle(
+            "忽略源装备职业限制",
+            "如圣骑士可幻化战士职业套装外观",
+            config.ignoreReqClass,
+        ) { onChange(config.copy(ignoreReqClass = it)) }
+        Toggle(
+            "忽略源装备种族与等级限制",
+            "低级小号也可提前幻化高等级装备外观",
+            config.ignoreReqRaceAndLevel,
+        ) { onChange(config.copy(ignoreReqRaceAndLevel = it)) }
     }
 }
 

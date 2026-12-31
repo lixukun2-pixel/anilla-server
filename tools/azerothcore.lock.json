@@ -32,6 +32,11 @@
       "repo": "https://github.com/Hokken/mod-llm-chatter.git",
       "branch": "master",
       "commit": "1d6b0c22f6090c4b35aa5b5cba566f8ed4d66a99"
+    },
+    "mod-transmog": {
+      "repo": "https://github.com/azerothcore/mod-transmog.git",
+      "branch": "master",
+      "commit": "3cf24cf77d7df81e3f4e8f04b5e8f1b73d11682c"
     }
   }
 }

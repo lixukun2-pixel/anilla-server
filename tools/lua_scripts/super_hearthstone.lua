@@ -74,9 +74,13 @@ local Instances={--副本表
 }
 --随身NPC
 local ST={
-    TIME   = 90, --秒
-    NPCID1 = 50001,
-    NPCID2 = 24780,
+    TIME          = 90,     --秒
+    NPCID1        = 50001,
+    NPCID2        = 24780,
+    TMOG_NPCID    = 190010, --mod-transmog 随身幻化师
+    TMOG_DURATION = 600,    --10分钟后自动解散
+    TMOG_COOLDOWN = 10,     --防连点冷却(秒)
+    tmogLast      = {},
     --[guid]=lasttime,
 }
 
@@ -122,6 +126,49 @@ end
 
 function ST.SummonENPC(player)--召唤附魔
     ST.SummonNPC(player, ST.NPCID1)
+end
+
+function ST.SummonTransmogNPC(player)--召唤随身幻化师（10分钟后自动解散）
+    local enabled = GetConfigValue and GetConfigValue("Transmogrification.Enable")
+    if enabled == false or enabled == 0 or enabled == "0" then
+        player:SendAreaTriggerMessage("幻化模块当前未启用，请在设置中开启。")
+        return
+    end
+    if player:IsInCombat() then
+        player:SendAreaTriggerMessage("不能在战斗中召唤。")
+        return
+    end
+    local guid = player:GetGUIDLow()
+    local nowTime = os.time()
+    local lastTime = tonumber(ST.tmogLast[guid]) or 0
+    if nowTime < lastTime then
+        player:SendAreaTriggerMessage("召唤幻化师不能太频繁，请稍后再试。")
+        return
+    end
+    local map = player:GetMap()
+    if not map then return end
+
+    -- 若附近已有先前召唤的随身幻化师，先解散旧的避免堆叠
+    local existing = player:GetNearestCreature(30, ST.TMOG_NPCID)
+    if existing then
+        existing:DespawnOrUnsummon()
+    end
+
+    local x, y, z = player:GetX() + 1.5, player:GetY(), player:GetZ()
+    local nz = map:GetHeight(x, y)
+    if nz and nz > z and nz < (z + 5) then
+        z = nz
+    end
+    -- 3 = TEMPSUMMON_TIMED_DESPAWN，600000 毫秒 = 10 分钟后自动解散
+    local npc = player:SpawnCreature(ST.TMOG_NPCID, x, y, z, 0, 3, ST.TMOG_DURATION * 1000)
+    if npc then
+        npc:SetFacingToObject(player)
+        npc:SendUnitSay(string.format("%s，你好，需要幻化装备吗？（10分钟后我将自动离开）", player:GetName()), 0)
+        player:SendAreaTriggerMessage("召唤随身幻化师成功，10分钟后自动解散。")
+        ST.tmogLast[guid] = nowTime + ST.TMOG_COOLDOWN
+    else
+        player:SendAreaTriggerMessage("召唤随身幻化师失败。")
+    end
 end
 
 -- TODO: DRY
@@ -552,6 +599,7 @@ local Menu={
         {FUNC, "重置副本CD(自己和队伍)",     Stone.UnBind,    GOSSIP_ICON_INTERACT_1, false,"是否重置自己和队伍成员的副本CD ?"},
         {FUNC, "召唤战地机器人",     ST.SummonGNPC,    GOSSIP_ICON_MONEY_BAG},
         {FUNC, "召唤一键合剂烹饪",    ST.SummonENPC,    GOSSIP_ICON_TABARD},
+        {FUNC, "召唤随身幻化师",     ST.SummonTransmogNPC, GOSSIP_ICON_TABARD},
         {MENU, "职业技能训练师",   MMENU+0x20,        GOSSIP_ICON_BATTLE},
         {MENU, "专业技能训练师",   MMENU+0x30,        GOSSIP_ICON_BATTLE},
         {MENU, "提升专业技能",  SYMENU,	GOSSIP_ICON_TRAINER},

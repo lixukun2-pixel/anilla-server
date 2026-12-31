@@ -23,9 +23,10 @@ data class RealmSettings(
     val progression: IndividualProgressionConfig = IndividualProgressionConfig.DEFAULT,
     val llmChatter: LlmChatterConfig = LlmChatterConfig.DEFAULT,
     val ahBot: AhBotConfig = AhBotConfig.DEFAULT,
+    val transmog: TransmogConfig = TransmogConfig.DEFAULT,
 ) {
     fun errors(): List<String> =
-        world.errors() + bots.errors() + autoBalance.errors() + progression.errors() + llmChatter.errors() + ahBot.errors() + buildList {
+        world.errors() + bots.errors() + autoBalance.errors() + progression.errors() + llmChatter.errors() + ahBot.errors() + transmog.errors() + buildList {
             if (bots.maxLevel > world.maxPlayerLevel) {
                 add("${PlayerbotsConfig.MAX_LEVEL} must not exceed ${WorldConfig.MAX_PLAYER_LEVEL}")
             }
@@ -232,6 +233,21 @@ class RealmSettingsStore(context: Context) {
                 put(bool(KEY_ALLOW_BID_ONLY), ah.allowBidOnlyBuy, dah.allowBidOnlyBuy)
                 put(bool(KEY_BUY_POOR), ah.buyPoorQuality, dah.buyPoorQuality)
             }
+            val tm = settings.transmog
+            val dtm = TransmogConfig.DEFAULT
+            with(TransmogConfig) {
+                put(bool(ENABLE), tm.enabled, dtm.enabled)
+                put(bool(USE_COLLECTION_SYSTEM), tm.useCollectionSystem, dtm.useCollectionSystem)
+                put(bool(ALLOW_HIDDEN), tm.allowHiddenTransmog, dtm.allowHiddenTransmog)
+                put(float(SCALED_COST_MODIFIER), tm.scaledCostModifier, dtm.scaledCostModifier)
+                put(bool(ENABLE_SETS), tm.enableSets, dtm.enableSets)
+                put(bool(ALLOW_MIXED_ARMOR), tm.allowMixedArmorTypes, dtm.allowMixedArmorTypes)
+                put(bool(ALLOW_MIXED_WEAPON_HANDEDNESS), tm.allowMixedWeaponHandedness, dtm.allowMixedWeaponHandedness)
+                put(bool(ALLOW_LEGENDARY), tm.allowLegendary, dtm.allowLegendary)
+                put(bool(ALLOW_COMMON), tm.allowCommonAndPoor, dtm.allowCommonAndPoor)
+                put(bool(IGNORE_REQ_CLASS), tm.ignoreReqClass, dtm.ignoreReqClass)
+                put(bool(IGNORE_REQ_RACE), tm.ignoreReqRaceAndLevel, dtm.ignoreReqRaceAndLevel)
+            }
         }
 
         fun decode(prefs: Preferences): RealmSettings {
@@ -397,7 +413,23 @@ class RealmSettingsStore(context: Context) {
                     buyPoorQuality = prefs[bool(KEY_BUY_POOR)] ?: dah.buyPoorQuality,
                 )
             }
-            return RealmSettings(world, bots, autoBalance, progression, llmChatter, ahBot)
+            val dtm = TransmogConfig.DEFAULT
+            val transmog = with(TransmogConfig) {
+                TransmogConfig(
+                    enabled = prefs[bool(ENABLE)] ?: dtm.enabled,
+                    useCollectionSystem = prefs[bool(USE_COLLECTION_SYSTEM)] ?: dtm.useCollectionSystem,
+                    allowHiddenTransmog = prefs[bool(ALLOW_HIDDEN)] ?: dtm.allowHiddenTransmog,
+                    scaledCostModifier = prefs[float(SCALED_COST_MODIFIER)] ?: dtm.scaledCostModifier,
+                    enableSets = prefs[bool(ENABLE_SETS)] ?: dtm.enableSets,
+                    allowMixedArmorTypes = prefs[bool(ALLOW_MIXED_ARMOR)] ?: dtm.allowMixedArmorTypes,
+                    allowMixedWeaponHandedness = prefs[bool(ALLOW_MIXED_WEAPON_HANDEDNESS)] ?: dtm.allowMixedWeaponHandedness,
+                    allowLegendary = prefs[bool(ALLOW_LEGENDARY)] ?: dtm.allowLegendary,
+                    allowCommonAndPoor = prefs[bool(ALLOW_COMMON)] ?: dtm.allowCommonAndPoor,
+                    ignoreReqClass = prefs[bool(IGNORE_REQ_CLASS)] ?: dtm.ignoreReqClass,
+                    ignoreReqRaceAndLevel = prefs[bool(IGNORE_REQ_RACE)] ?: dtm.ignoreReqRaceAndLevel,
+                )
+            }
+            return RealmSettings(world, bots, autoBalance, progression, llmChatter, ahBot, transmog)
         }
 
         private fun int(key: String) = intPreferencesKey(key)

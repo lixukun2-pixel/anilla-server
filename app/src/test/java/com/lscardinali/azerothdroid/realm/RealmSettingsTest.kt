@@ -83,6 +83,19 @@ class RealmSettingsTest {
             allowBidOnlyBuy = false,
             buyPoorQuality = true,
         ),
+        transmog = TransmogConfig(
+            enabled = false,
+            useCollectionSystem = false,
+            allowHiddenTransmog = false,
+            scaledCostModifier = 0f,
+            enableSets = false,
+            allowMixedArmorTypes = true,
+            allowMixedWeaponHandedness = true,
+            allowLegendary = true,
+            allowCommonAndPoor = true,
+            ignoreReqClass = true,
+            ignoreReqRaceAndLevel = true,
+        ),
     )
 
     @Test
@@ -97,6 +110,7 @@ class RealmSettingsTest {
         AuthServer.applyOverrides(dist("playerbots.conf.dist"), bots)
         AuthServer.applyOverrides(dist("AutoBalance.conf.dist"), changed.autoBalance.overrides())
         AuthServer.applyOverrides(dist("individualProgression.conf.dist"), changed.progression.overrides())
+        AuthServer.applyOverrides(dist("transmog.conf.dist"), changed.transmog.overrides())
         val llmDist = dist("mod_llm_chatter.conf.dist")
         LlmChatterConfig.PROVIDERS.forEach { provider ->
             LlmChatterConfig.ACTIVITY_LEVELS.forEach { activity ->
@@ -158,6 +172,10 @@ class RealmSettingsTest {
         val progression = dist("individualProgression.conf.dist")
         IndividualProgressionConfig.DEFAULT.overrides().filterKeys { it !in tuned }.forEach { (key, value) ->
             assertEquals(key, distValue(progression, key).toFloat(), value.toFloat())
+        }
+        val transmog = dist("transmog.conf.dist")
+        TransmogConfig.DEFAULT.overrides().forEach { (key, value) ->
+            assertEquals(key, distValue(transmog, key).toFloat(), value.toFloat())
         }
     }
 
@@ -293,6 +311,8 @@ class RealmSettingsTest {
         assertTrue(errors(RealmSettings(ahBot = AhBotConfig(minWaitSec = 5))).contains(AhBotConfig.KEY_MIN_WAIT))
         assertTrue(errors(RealmSettings(ahBot = AhBotConfig(instantBuyMaxRatio = 1.2f, normalBuyMaxRatio = 1.0f))).contains(AhBotConfig.KEY_INSTANT_RATIO))
         assertTrue(errors(RealmSettings(ahBot = AhBotConfig(normalBuyMaxRatio = 1.5f, overpriceMaxRatio = 1.2f))).contains(AhBotConfig.KEY_NORMAL_RATIO))
+        assertTrue(errors(RealmSettings(transmog = TransmogConfig(scaledCostModifier = -0.5f))).contains(TransmogConfig.SCALED_COST_MODIFIER))
+        assertTrue(errors(RealmSettings(transmog = TransmogConfig(scaledCostModifier = Float.NaN))).contains(TransmogConfig.SCALED_COST_MODIFIER))
     }
 
     @Test

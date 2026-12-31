@@ -57,6 +57,7 @@ APPS = {
         "modules/mod-individual-progression/conf/individualProgression.conf.dist",
         "modules/mod-dungeon-clear/conf/mod_dungeon_clear.conf.dist",
         "modules/mod-llm-chatter/conf/mod_llm_chatter.conf.dist",
+        "modules/mod-transmog/conf/transmog.conf.dist",
     ],
 }
 

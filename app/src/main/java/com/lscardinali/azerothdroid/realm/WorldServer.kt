@@ -146,17 +146,23 @@ class WorldServer(context: Context, private val native: NativeRuntime, private v
         val progressionDist = File(etcDir, "modules/individualProgression.conf.dist")
         val dungeonClearDist = File(etcDir, "modules/mod_dungeon_clear.conf.dist")
         val llmChatterDist = File(etcDir, "modules/mod_llm_chatter.conf.dist")
+        val transmogDist = File(etcDir, "modules/transmog.conf.dist")
         native.copyAssets(assets + "AutoBalance.conf.dist", autoBalanceDist)
         native.copyAssets(assets + "individualProgression.conf.dist", progressionDist)
         native.copyAssets(assets + "mod_dungeon_clear.conf.dist", dungeonClearDist)
         native.copyAssets(assets + "mod_llm_chatter.conf.dist", llmChatterDist)
+        native.copyAssets(assets + "transmog.conf.dist", transmogDist)
         native.copyAssets(assets + "lua_scripts", File(root, "lua_scripts"))
         val ahBotOverrides = File(root, "lua_scripts/ahbot/01_ahbot_overrides.lua")
         ahBotOverrides.parentFile?.mkdirs()
         ahBotOverrides.writeText(settings.ahBot.renderLuaOverrides())
 
         // Infrastructure last: these are the app's, whatever the settings say.
-        val moduleNeeds = if (settings.progression.enabled) mapOf("EnablePlayerSettings" to "1") else emptyMap()
+        val moduleNeeds = if (settings.progression.enabled || settings.transmog.enabled) {
+            mapOf("EnablePlayerSettings" to "1")
+        } else {
+            emptyMap()
+        }
         val world = settings.world.overrides() + moduleNeeds + mapOf(
             "DataDir" to dataPack.clientData.path,
             "SourceDirectory" to dataPack.sourceDirectory.path,
@@ -208,6 +214,9 @@ class WorldServer(context: Context, private val native: NativeRuntime, private v
         )
         File(etcDir, "modules/individualProgression.conf").writeText(
             AuthServer.applyOverrides(progressionDist.readText(), settings.progression.overrides()),
+        )
+        File(etcDir, "modules/transmog.conf").writeText(
+            AuthServer.applyOverrides(transmogDist.readText(), settings.transmog.overrides()),
         )
         // The module ships defaults only; keep its defaults (DungeonClear.Enable = 1) and
         // make the file explicit so a missing template fails loudly during setup.

@@ -31,6 +31,7 @@ SOURCE_NOTICES = {
     "mod-dungeon-clear-LICENSE.txt": "modules/mod-dungeon-clear/LICENSE",
     "mod-ale-LICENSE.txt": "modules/mod-ale/LICENSE",
     "mod-llm-chatter-LICENSE.txt": "modules/mod-llm-chatter/LICENSE",
+    "mod-transmog-LICENSE.txt": "modules/mod-transmog/LICENSE",
     "argon2-LICENSE.txt": "deps/argon2/LICENSE",
     "fmt-LICENSE.txt": "deps/fmt/LICENSE",
     "g3dlite-license.cpp.txt": "deps/g3dlite/source/license.cpp",
