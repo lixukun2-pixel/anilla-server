@@ -1,0 +1,441 @@
+diff --git a/src/transmog_scripts.cpp b/src/transmog_scripts.cpp
+--- a/src/transmog_scripts.cpp
++++ b/src/transmog_scripts.cpp
+@@ -26,15 +26,95 @@
+ #include "ItemTemplate.h"
+ #include "ObjectMgr.h"
+ #include "DatabaseEnv.h"
+-#include "WorldPacket.h"
+-#include "Opcodes.h"
+-
+-#define sT sTransmogrification
+-
+-static inline const std::string& Tstr(WorldSession* session, uint32 id)
+-{
+-    return *session->GetModuleString("mod-transmog", id);
+-}
++#include "WorldPacket.h"
++#include "Opcodes.h"
++#include "TemporarySummon.h"
++#include <algorithm>
++#include <cctype>
++
++#define sT sTransmogrification
++
++static inline const std::string& Tstr(WorldSession* session, uint32 id)
++{
++    return *session->GetModuleString("mod-transmog", id);
++}
++
++static inline std::string TstrOr(WorldSession* session, uint32 id, char const* fallback)
++{
++    if (std::string const* str = session->GetModuleString("mod-transmog", id))
++        return *str;
++    return fallback;
++}
++
++constexpr uint32 LANG_TRANSMOG_MENU_CLAIM_BAGS     = 90;
++constexpr uint32 LANG_TRANSMOG_CONFIRM_CLAIM_BAGS  = 91;
++constexpr uint32 LANG_TRANSMOG_MENU_DISMISS_NPC    = 92;
++constexpr uint32 LANG_TRANSMOG_CONFIRM_DISMISS_NPC = 93;
++constexpr uint32 LANG_TRANSMOG_NPC_FAREWELL        = 94;
++
++constexpr uint32 GOSSIP_SENDER_CLAIM_BAGS          = 0x10000;
++constexpr uint32 GOSSIP_SENDER_DISMISS_NPC         = 0x10001;
++
++static bool ContainsCaseInsensitive(std::string const& haystack, std::string const& needle)
++{
++    if (needle.empty())
++        return true;
++    auto it = std::search(
++        haystack.begin(), haystack.end(),
++        needle.begin(), needle.end(),
++        [](unsigned char a, unsigned char b)
++        {
++            return std::tolower(a) == std::tolower(b);
++        });
++    return it != haystack.end();
++}
++
++static uint32 ClaimAllBagAppearances(Player* player)
++{
++    if (!player || !sT->GetUseCollectionSystem())
++        return 0;
++
++    uint32 accountId = player->GetSession()->GetAccountId();
++    uint32 claimed = 0;
++
++    auto tryClaim = [&](Item* item)
++    {
++        if (!item)
++            return;
++        ItemTemplate const* itemTemplate = item->GetTemplate();
++        if (!itemTemplate)
++            return;
++        if (!sT->SuitableForTransmogrification(player, itemTemplate))
++            return;
++        auto accIt = sT->collectionCache.find(accountId);
++        if (accIt != sT->collectionCache.end() && accIt->second.contains(itemTemplate->ItemId))
++            return;
++
++        item->SetOwnerGUID(player->GetGUID());
++        item->SetNotRefundable(player);
++        if (!sT->GetAllowTradeable())
++            item->ClearSoulboundTradeable(player);
++        item->SetBinding(true);
++        item->SetState(ITEM_CHANGED, player);
++
++        sT->AddToDatabase(player, itemTemplate);
++        ++claimed;
++    };
++
++    for (uint8 slot = INVENTORY_SLOT_ITEM_START; slot < INVENTORY_SLOT_ITEM_END; ++slot)
++        tryClaim(player->GetItemByPos(INVENTORY_SLOT_BAG_0, slot));
++
++    for (uint8 bag = INVENTORY_SLOT_BAG_START; bag < INVENTORY_SLOT_BAG_END; ++bag)
++    {
++        Bag* pBag = player->GetBagByPos(bag);
++        if (!pBag)
++            continue;
++        for (uint32 slot = 0; slot < pBag->GetBagSize(); ++slot)
++            tryClaim(player->GetItemByPos(bag, slot));
++    }
++
++    return claimed;
++}
+ 
+ 
+ 
+@@ -62,9 +142,23 @@
+         return false;
+     if (sT->GetFakeEntry(target->GetGUID()) == source->GetEntry())
+         return false;
+-    if (hasSearch && sourceTemplate->Name1.find(searchTerm) == std::string::npos)
+-        return false;
+-    return true;
++    if (hasSearch && !searchTerm.empty())
++    {
++        bool matched = ContainsCaseInsensitive(sourceTemplate->Name1, searchTerm);
++        if (!matched)
++        {
++            int locIdx = player->GetSession()->GetSessionDbLocaleIndex();
++            if (ItemLocale const* il = sObjectMgr->GetItemLocale(sourceTemplate->ItemId))
++            {
++                std::string locName;
++                ObjectMgr::GetLocaleString(il->Name, locIdx, locName);
++                matched = !locName.empty() && ContainsCaseInsensitive(locName, searchTerm);
++            }
++        }
++        if (!matched)
++            return false;
++    }
++    return true;
+ }
+ 
+ bool CmpTmog (Item* i1, Item* i2)
+@@ -190,66 +284,104 @@
+     {
+         npc_transmogrifierAI(Creature* creature) : ScriptedAI(creature) { };
+ 
+-        bool CanBeSeen(Player const* player) override
+-        {
+-            Player* target = ObjectAccessor::FindConnectedPlayer(player->GetGUID());
+-
+-            if (sT->IsPortableNPCEnabled)
+-            {
+-                if (TempSummon* summon = me->ToTempSummon())
+-                {
+-                    return summon->GetOwner() == player;
+-                }
+-            }
+-
+-            return sTransmogrification->IsEnabled() && (target && !target->GetPlayerSetting("mod-transmog", SETTING_HIDE_TRANSMOG).IsEnabled());
+-        }
+-    };
+-
+-    CreatureAI* GetAI(Creature* creature) const override
+-    {
+-        return new npc_transmogrifierAI(creature);
+-    }
+-
+-    bool OnGossipHello(Player* player, Creature* creature) override
+-    {
+-        WorldSession* session = player->GetSession();
+-
+-        // Clear the search string for the player
+-        sT->searchStringByPlayer.erase(player->GetGUID().GetCounter());
+-
+-        if (sT->GetEnableTransmogInfo())
+-            AddGossipItemFor(player, GOSSIP_ICON_MONEY_BAG, "|TInterface/ICONS/INV_Misc_Book_11:30:30:-18:0|t" + Tstr(session, LANG_TRANSMOG_HOWWORKS), EQUIPMENT_SLOT_END + 9, 0);
+-        for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
+-        {
+-            if (const char* slotName = sT->GetSlotName(slot, session))
+-            {
+-                Item* newItem = player->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
+-                uint32 entry = newItem ? sT->GetFakeEntry(newItem->GetGUID()) : 0;
+-                std::string icon = entry ? sT->GetItemIcon(entry, 30, 30, -18, 0) : sT->GetSlotIcon(slot, 30, 30, -18, 0);
+-                AddGossipItemFor(player, GOSSIP_ICON_MONEY_BAG, icon + std::string(slotName), EQUIPMENT_SLOT_END, slot);
+-            }
+-        }
+-#ifdef PRESETS
+-        if (sT->GetEnableSets())
+-            AddGossipItemFor(player, GOSSIP_ICON_MONEY_BAG, "|TInterface/RAIDFRAME/UI-RAIDFRAME-MAINASSIST:30:30:-18:0|t" + Tstr(session, LANG_TRANSMOG_MANAGESETS), EQUIPMENT_SLOT_END + 4, 0);
+-#endif
+-        AddGossipItemFor(player, GOSSIP_ICON_MONEY_BAG, "|TInterface/ICONS/INV_Enchant_Disenchant:30:30:-18:0|t" + Tstr(session, LANG_TRANSMOG_REMOVETRANSMOG), EQUIPMENT_SLOT_END + 2, 0, Tstr(session, LANG_TRANSMOG_REMOVETRANSMOG_ASK), 0, false);
+-        AddGossipItemFor(player, GOSSIP_ICON_MONEY_BAG, "|TInterface/PaperDollInfoFrame/UI-GearManager-Undo:30:30:-18:0|t" + Tstr(session, LANG_TRANSMOG_UPDATEMENU), EQUIPMENT_SLOT_END + 1, 0);
+-        SendGossipMenuFor(player, DEFAULT_GOSSIP_MESSAGE, creature->GetGUID());
+-        return true;
+-    }
+-
+-    bool OnGossipSelect(Player* player, Creature* creature, uint32 sender, uint32 action) override
+-    {
+-        player->PlayerTalkClass->ClearMenus();
+-        WorldSession* session = player->GetSession();
+-        // Next page
+-        if (sender > EQUIPMENT_SLOT_END + 10)
+-        {
+-            ShowTransmogItemsInGossipMenu(player, creature, action, sender);
+-            return true;
+-        }
++        bool CanBeSeen(Player const* player) override
++        {
++            if (!sTransmogrification->IsEnabled())
++                return false;
++
++            if (TempSummon* summon = me->ToTempSummon())
++            {
++                ObjectGuid ownerGuid = summon->GetOwnerGUID();
++                if (!ownerGuid)
++                    ownerGuid = summon->GetSummonerGUID();
++                if (ownerGuid && ownerGuid != player->GetGUID())
++                    return false;
++            }
++
++            Player* target = ObjectAccessor::FindConnectedPlayer(player->GetGUID());
++            return target && !target->GetPlayerSetting("mod-transmog", SETTING_HIDE_TRANSMOG).IsEnabled();
++        }
++    };
++
++    CreatureAI* GetAI(Creature* creature) const override
++    {
++        return new npc_transmogrifierAI(creature);
++    }
++
++    bool OnGossipHello(Player* player, Creature* creature) override
++    {
++        WorldSession* session = player->GetSession();
++
++        // Clear the search string for the player
++        sT->searchStringByPlayer.erase(player->GetGUID().GetCounter());
++
++        for (uint8 slot = EQUIPMENT_SLOT_START; slot < EQUIPMENT_SLOT_END; ++slot)
++        {
++            if (const char* slotName = sT->GetSlotName(slot, session))
++            {
++                Item* newItem = player->GetItemByPos(INVENTORY_SLOT_BAG_0, slot);
++                uint32 entry = newItem ? sT->GetFakeEntry(newItem->GetGUID()) : 0;
++                std::string icon = entry ? sT->GetItemIcon(entry, 30, 30, -18, 0) : sT->GetSlotIcon(slot, 30, 30, -18, 0);
++                AddGossipItemFor(player, GOSSIP_ICON_MONEY_BAG, icon + std::string(slotName), EQUIPMENT_SLOT_END, slot);
++            }
++        }
++#ifdef PRESETS
++        if (sT->GetEnableSets())
++            AddGossipItemFor(player, GOSSIP_ICON_MONEY_BAG, "|TInterface/RAIDFRAME/UI-RAIDFRAME-MAINASSIST:30:30:-18:0|t" + Tstr(session, LANG_TRANSMOG_MANAGESETS), EQUIPMENT_SLOT_END + 4, 0);
++#endif
++        if (sT->GetUseCollectionSystem())
++            AddGossipItemFor(player, GOSSIP_ICON_MONEY_BAG, "|TInterface/ICONS/INV_Misc_Bag_10:30:30:-18:0|t" + TstrOr(session, LANG_TRANSMOG_MENU_CLAIM_BAGS, "Claim all bag appearances"), GOSSIP_SENDER_CLAIM_BAGS, 0, TstrOr(session, LANG_TRANSMOG_CONFIRM_CLAIM_BAGS, "Bind and collect all eligible uncollected appearances in your bags?"), 0, false);
++        AddGossipItemFor(player, GOSSIP_ICON_MONEY_BAG, "|TInterface/ICONS/INV_Enchant_Disenchant:30:30:-18:0|t" + Tstr(session, LANG_TRANSMOG_REMOVETRANSMOG), EQUIPMENT_SLOT_END + 2, 0, Tstr(session, LANG_TRANSMOG_REMOVETRANSMOG_ASK), 0, false);
++        AddGossipItemFor(player, GOSSIP_ICON_MONEY_BAG, "|TInterface/PaperDollInfoFrame/UI-GearManager-Undo:30:30:-18:0|t" + Tstr(session, LANG_TRANSMOG_UPDATEMENU), EQUIPMENT_SLOT_END + 1, 0);
++        if (sT->GetEnableTransmogInfo())
++            AddGossipItemFor(player, GOSSIP_ICON_MONEY_BAG, "|TInterface/ICONS/INV_Misc_Book_11:30:30:-18:0|t" + Tstr(session, LANG_TRANSMOG_HOWWORKS), EQUIPMENT_SLOT_END + 9, 0);
++        if (creature->ToTempSummon())
++            AddGossipItemFor(player, GOSSIP_ICON_CHAT, "|TInterface/ICONS/Spell_Arcane_TeleportDalaran:30:30:-18:0|t" + TstrOr(session, LANG_TRANSMOG_MENU_DISMISS_NPC, "Dismiss portable transmogrifier"), GOSSIP_SENDER_DISMISS_NPC, 0, TstrOr(session, LANG_TRANSMOG_CONFIRM_DISMISS_NPC, "Dismiss the portable transmogrifier now?"), 0, false);
++        SendGossipMenuFor(player, DEFAULT_GOSSIP_MESSAGE, creature->GetGUID());
++        return true;
++    }
++
++    bool OnGossipSelect(Player* player, Creature* creature, uint32 sender, uint32 action) override
++    {
++        player->PlayerTalkClass->ClearMenus();
++        WorldSession* session = player->GetSession();
++        if (sender == GOSSIP_SENDER_CLAIM_BAGS)
++        {
++            if (!sT->GetUseCollectionSystem())
++            {
++                ChatHandler(session).PSendModuleSysMessage("mod-transmog", LANG_TRANSMOG_CMD_CLAIM_DISABLED);
++            }
++            else if (uint32 claimed = ClaimAllBagAppearances(player))
++            {
++                std::string msg = ChatHandler(session).PGetParseModuleString("mod-transmog", LANG_TRANSMOG_CMD_CLAIM_ALL_RESULT, claimed);
++                ChatHandler(session).SendSysMessage(msg);
++                session->SendAreaTriggerMessage(msg);
++            }
++            else
++            {
++                std::string msg = ChatHandler(session).PGetParseModuleString("mod-transmog", LANG_TRANSMOG_CMD_CLAIM_ALL_NONE);
++                ChatHandler(session).SendSysMessage(msg);
++                session->SendAreaTriggerMessage(msg);
++            }
++            OnGossipHello(player, creature);
++            return true;
++        }
++        if (sender == GOSSIP_SENDER_DISMISS_NPC)
++        {
++            CloseGossipMenuFor(player);
++            if (TempSummon* summon = creature->ToTempSummon())
++            {
++                creature->Say(TstrOr(session, LANG_TRANSMOG_NPC_FAREWELL, "Farewell!"), LANG_UNIVERSAL);
++                summon->UnSummon();
++            }
++            return true;
++        }
++        // Next page
++        if (sender > EQUIPMENT_SLOT_END + 10)
++        {
++            ShowTransmogItemsInGossipMenu(player, creature, action, sender);
++            return true;
++        }
+         switch (sender)
+         {
+             case EQUIPMENT_SLOT_END: // Show items you can use
+@@ -336,9 +468,19 @@
+                     OnGossipHello(player, creature);
+                     return true;
+                 }
+-                // action = presetID
+-                for (Transmogrification::slotMap::const_iterator it = sT->presetById[player->GetGUID()][action].begin(); it != sT->presetById[player->GetGUID()][action].end(); ++it)
+-                    AddGossipItemFor(player, GOSSIP_ICON_MONEY_BAG, sT->GetItemIcon(it->second, 30, 30, -18, 0) + sT->GetItemLink(it->second, session), sender, action);
++                // action = presetID
++                for (Transmogrification::slotMap::const_iterator it = sT->presetById[player->GetGUID()][action].begin(); it != sT->presetById[player->GetGUID()][action].end(); ++it)
++                {
++                    if (it->second == HIDDEN_ITEM_ID)
++                    {
++                        std::string label = Tstr(session, LANG_TRANSMOG_HIDESLOT);
++                        if (char const* slotName = sT->GetSlotName(it->first, session))
++                            label += " (" + std::string(slotName) + ")";
++                        AddGossipItemFor(player, GOSSIP_ICON_MONEY_BAG, "|TInterface/ICONS/inv_misc_enggizmos_27:30:30:-18:0|t" + label, sender, action);
++                    }
++                    else
++                        AddGossipItemFor(player, GOSSIP_ICON_MONEY_BAG, sT->GetItemIcon(it->second, 30, 30, -18, 0) + sT->GetItemLink(it->second, session), sender, action);
++                }
+ 
+                 AddGossipItemFor(player, GOSSIP_ICON_MONEY_BAG, "|TInterface/ICONS/INV_Misc_Statue_02:30:30:-18:0|t" + Tstr(session, LANG_TRANSMOG_USESET), EQUIPMENT_SLOT_END + 5, action, Tstr(session, LANG_TRANSMOG_CONFIRM_USESET) + sT->presetByName[player->GetGUID()][action], 0, false);
+                 AddGossipItemFor(player, GOSSIP_ICON_MONEY_BAG, "|TInterface/PaperDollInfoFrame/UI-GearManager-LeaveItem-Opaque:30:30:-18:0|t" + Tstr(session, LANG_TRANSMOG_DELETESET), EQUIPMENT_SLOT_END + 7, action, Tstr(session, LANG_TRANSMOG_CONFIRM_DELETESET) + sT->presetByName[player->GetGUID()][action] + "?", 0, false);
+@@ -375,10 +517,19 @@
+                         continue;
+                     if (Item* newItem = player->GetItemByPos(INVENTORY_SLOT_BAG_0, slot))
+                     {
+-                        uint32 entry = sT->GetFakeEntry(newItem->GetGUID());
+-                        if (!entry)
+-                            continue;
+-                        const ItemTemplate* temp = sObjectMgr->GetItemTemplate(entry);
++                        uint32 entry = sT->GetFakeEntry(newItem->GetGUID());
++                        if (!entry)
++                            continue;
++                        if (entry == HIDDEN_ITEM_ID)
++                        {
++                            canSave = true;
++                            std::string label = Tstr(session, LANG_TRANSMOG_HIDESLOT);
++                            if (char const* slotName = sT->GetSlotName(slot, session))
++                                label += " (" + std::string(slotName) + ")";
++                            AddGossipItemFor(player, GOSSIP_ICON_MONEY_BAG, "|TInterface/ICONS/inv_misc_enggizmos_27:30:30:-18:0|t" + label, EQUIPMENT_SLOT_END + 8, 0);
++                            continue;
++                        }
++                        const ItemTemplate* temp = sObjectMgr->GetItemTemplate(entry);
+                         if (!temp)
+                             continue;
+                         if (!sT->SuitableForTransmogrification(player, temp)) // no need to check?
+@@ -429,8 +580,9 @@
+             std::string searchString(code);
+             if (searchString.length() > MAX_SEARCH_STRING_LENGTH)
+                 searchString = searchString.substr(0, MAX_SEARCH_STRING_LENGTH);
+-            sT->searchStringByPlayer.erase(player->GetGUID().GetCounter());
+-            sT->searchStringByPlayer.insert({player->GetGUID().GetCounter(), searchString});
++            sT->searchStringByPlayer.erase(player->GetGUID().GetCounter());
++            if (!searchString.empty())
++                sT->searchStringByPlayer.insert({player->GetGUID().GetCounter(), searchString});
+             OnGossipSelect(player, creature, EQUIPMENT_SLOT_END, sender - 1);
+             return true;
+         }
+@@ -534,42 +686,45 @@
+             std::string searchDisplayValue(hasSearchString ? searchStringIterator->second : Tstr(session, LANG_TRANSMOG_SEARCH));
+             std::vector<Item*> allowedItems = GetValidTransmogs(player, oldItem, hasSearchString, searchDisplayValue);
+ 
+-            if (allowedItems.size() > 0)
+-            {
+-                lastPage = false;
+-                // Offset values to add Search gossip item
+-                if (pageNumber == 0)
+-                {
+-                    if (hasSearchString)
+-                    {
+-                        AddGossipItemFor(player, GOSSIP_ICON_MONEY_BAG, sT->GetItemIcon(30620, 30, 30, -18, 0) + Tstr(session, LANG_TRANSMOG_SEARCHING_FOR) + searchDisplayValue, slot + 1, 0, Tstr(session, LANG_TRANSMOG_SEARCH_FOR_ITEM), 0, true);
+-                    }
+-                    else
+-                    {
+-                        AddGossipItemFor(player, GOSSIP_ICON_MONEY_BAG, sT->GetItemIcon(30620, 30, 30, -18, 0) + Tstr(session, LANG_TRANSMOG_SEARCH), slot + 1, 0, Tstr(session, LANG_TRANSMOG_SEARCH_FOR_ITEM), 0, true);
+-                    }
+-                }
+-                else
+-                {
+-                    startValue--;
+-                }
+-            }
+-
+-            // Hiding needs no source item, so it is offered even when there are no appearances
+-            if (sT->GetAllowHiddenTransmog())
+-            {
+-                // Offset the start and end values to make space for invisible item entry
+-                endValue--;
+-                if (pageNumber != 0)
+-                    startValue--;
+-                else
+-                {
+-                    // Add invisible item entry
+-                    AddGossipItemFor(player, GOSSIP_ICON_MONEY_BAG,
+-                        "|TInterface/ICONS/inv_misc_enggizmos_27:30:30:-18:0|t" + Tstr(session, LANG_TRANSMOG_HIDESLOT),
+-                        slot, UINT_MAX, Tstr(session, LANG_TRANSMOG_CONFIRM_HIDE_ITEM) + lineEnd, 0, false);
+-                }
+-            }
++            if (!allowedItems.empty() || hasSearchString)
++            {
++                lastPage = allowedItems.empty();
++                // Offset values to add Search gossip item
++                if (pageNumber == 0)
++                {
++                    if (hasSearchString)
++                    {
++                        AddGossipItemFor(player, GOSSIP_ICON_MONEY_BAG, sT->GetItemIcon(30620, 30, 30, -18, 0) + Tstr(session, LANG_TRANSMOG_SEARCHING_FOR) + searchDisplayValue, slot + 1, 0, Tstr(session, LANG_TRANSMOG_SEARCH_FOR_ITEM), 0, true);
++                    }
++                    else
++                    {
++                        AddGossipItemFor(player, GOSSIP_ICON_MONEY_BAG, sT->GetItemIcon(30620, 30, 30, -18, 0) + Tstr(session, LANG_TRANSMOG_SEARCH), slot + 1, 0, Tstr(session, LANG_TRANSMOG_SEARCH_FOR_ITEM), 0, true);
++                    }
++                }
++                else
++                {
++                    startValue--;
++                }
++            }
++
++            // Hiding needs no source item, so it is offered even when there are no appearances
++            if (sT->GetAllowHiddenTransmog())
++            {
++                // Offset the start and end values to make space for invisible item entry
++                endValue--;
++                if (pageNumber != 0)
++                    startValue--;
++                else
++                {
++                    // Add invisible item entry (include slot name so mobile dressing room can preview single-slot hide)
++                    std::string hideLabel = Tstr(session, LANG_TRANSMOG_HIDESLOT);
++                    if (char const* slotName = sT->GetSlotName(slot, session))
++                        hideLabel += " (" + std::string(slotName) + ")";
++                    AddGossipItemFor(player, GOSSIP_ICON_MONEY_BAG,
++                        "|TInterface/ICONS/inv_misc_enggizmos_27:30:30:-18:0|t" + hideLabel,
++                        slot, UINT_MAX, Tstr(session, LANG_TRANSMOG_CONFIRM_HIDE_ITEM) + lineEnd, 0, false);
++                }
++            }
+ 
+             if (!allowedItems.empty())
+             {

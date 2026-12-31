@@ -215,8 +215,13 @@ class WorldServer(context: Context, private val native: NativeRuntime, private v
         File(etcDir, "modules/individualProgression.conf").writeText(
             AuthServer.applyOverrides(progressionDist.readText(), settings.progression.overrides()),
         )
+        val transmogOverrides = settings.transmog.overrides() + mapOf(
+            // Portable transmog NPC is summoned via Super Hearthstone (10-minute timed summon);
+            // keep the .transmog portable chat command disabled.
+            "Transmogrification.EnablePortable" to "0",
+        )
         File(etcDir, "modules/transmog.conf").writeText(
-            AuthServer.applyOverrides(transmogDist.readText(), settings.transmog.overrides()),
+            AuthServer.applyOverrides(transmogDist.readText(), transmogOverrides),
         )
         // The module ships defaults only; keep its defaults (DungeonClear.Enable = 1) and
         // make the file explicit so a missing template fails loudly during setup.
