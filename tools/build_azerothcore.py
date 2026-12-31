@@ -43,6 +43,7 @@ SOURCE = ROOT / "native" / "src" / "azerothcore"
 PATCHES = ROOT / "native" / "patches"
 SQL_UPDATES = ROOT / "tools" / "sql_updates"
 SQL_UPDATES_CHARACTERS = ROOT / "tools" / "sql_updates_characters"
+SQL_UPDATES_PLAYERBOTS = ROOT / "tools" / "sql_updates_playerbots"
 BUILD = ROOT / "native" / ".build" / "azerothcore"
 SDK = Path(os.environ.get("ANDROID_HOME", Path.home() / "Library/Android/sdk"))
 ANDROID_PLATFORM = "android-26"
@@ -322,8 +323,9 @@ def stage_sql(lock: dict) -> None:
     files are cleaned from the updates table (Updates.CleanDeadRefMaxCount = -1)."""
     custom_world_sql = sorted(SQL_UPDATES.glob("*.sql")) if SQL_UPDATES.is_dir() else []
     custom_char_sql = sorted(SQL_UPDATES_CHARACTERS.glob("*.sql")) if SQL_UPDATES_CHARACTERS.is_dir() else []
+    custom_playerbots_sql = sorted(SQL_UPDATES_PLAYERBOTS.glob("*.sql")) if SQL_UPDATES_PLAYERBOTS.is_dir() else []
     custom_hash = hashlib.sha256(
-        b"".join(path.read_bytes() for path in (custom_world_sql + custom_char_sql))
+        b"".join(path.read_bytes() for path in (custom_world_sql + custom_char_sql + custom_playerbots_sql))
     ).hexdigest()
     identity = hashlib.sha256(
         (json.dumps(lock, sort_keys=True) + custom_hash).encode()
@@ -357,6 +359,8 @@ def stage_sql(lock: dict) -> None:
             zf.write(path, f"data/sql/updates/pending_db_world/{path.name}")
         for path in custom_char_sql:
             zf.write(path, f"data/sql/updates/pending_db_characters/{path.name}")
+        for path in custom_playerbots_sql:
+            zf.write(path, f"modules/mod-playerbots/data/sql/playerbots/updates/{path.name}")
     partial.replace(archive)
     termux.write_manifest("azerothcore", manifest)
     print(f"Staged sql.zip ({archive.stat().st_size / 1e6:.0f} MB), client data {manifest['clientData']['version']}")

@@ -103,6 +103,11 @@ data class PlayerbotsConfig(
         // The local realm never logs in random world bots, but a real player must be able
         // to build a dungeon party from the AddClass pool.
         "Playerbots.AddClassCommand" to "1",
+        // Enable CleanBot / party "autogear bis <ilvl>" phase gear across Classic, TBC and WLK (up to 290).
+        AUTO_GEAR_COMMAND to "1",
+        AUTO_GEAR_BIS_COMMAND to "1",
+        AUTO_GEAR_QUALITY_LIMIT to "4",
+        AUTO_GEAR_SCORE_LIMIT to "290",
         MAX_ADDED_BOTS to maxAddedBots.toString(),
         ALT_BOT_AUTOLOGIN to flag(altBotAutologin),
         INVITE_PLAYERS to flag(invitePlayers),
@@ -185,6 +190,10 @@ data class PlayerbotsConfig(
         const val JOIN_LFG = "Playerbots.RandomBotJoinLfg"
         const val GUILD_COUNT = "Playerbots.RandomBotGuildCount"
         const val ADD_CLASS_ACCOUNTS = "Playerbots.AddClassAccountPoolSize"
+        const val AUTO_GEAR_COMMAND = "Playerbots.AutoGearCommand"
+        const val AUTO_GEAR_BIS_COMMAND = "Playerbots.AutoGearBisCommand"
+        const val AUTO_GEAR_QUALITY_LIMIT = "Playerbots.AutoGearQualityLimit"
+        const val AUTO_GEAR_SCORE_LIMIT = "Playerbots.AutoGearScoreLimit"
         const val MAX_ADDED_BOTS = "Playerbots.MaxAddedBots"
         const val ALT_BOT_AUTOLOGIN = "Playerbots.BotAutologin"
         const val INVITE_PLAYERS = "Playerbots.RandomBotInvitePlayer"
