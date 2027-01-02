@@ -1,7 +1,8 @@
 diff --git a/src/LuaEngine/LuaFunctions.cpp b/src/LuaEngine/LuaFunctions.cpp
+index 2c9c4a9..abc26ef 100644
 --- a/src/LuaEngine/LuaFunctions.cpp
 +++ b/src/LuaEngine/LuaFunctions.cpp
-@@ -195,6 +195,12 @@
+@@ -195,6 +195,16 @@ luaL_Reg GlobalMethods[] =
      { "HttpRequest", &LuaGlobalFunctions::HttpRequest },
      { "SetOwnerHalaa", &LuaGlobalFunctions::SetOwnerHalaa },
      { "LookupEntry", &LuaGlobalFunctions::LookupEntry },
@@ -11,22 +12,31 @@ diff --git a/src/LuaEngine/LuaFunctions.cpp b/src/LuaEngine/LuaFunctions.cpp
 +    { "RemoveAuction", &LuaGlobalFunctions::RemoveAuction },
 +    { "RemoveAuctionBatch", &LuaGlobalFunctions::RemoveAuctionBatch },
 +    { "BuyoutAuction", &LuaGlobalFunctions::BuyoutAuction },
++    { "GetAuctionCounts", &LuaGlobalFunctions::GetAuctionCounts },
++    { "GetBotEntryCounts", &LuaGlobalFunctions::GetBotEntryCounts },
++    { "TrimOldestBotAuctions", &LuaGlobalFunctions::TrimOldestBotAuctions },
++    { "GetLowestBotUnitPrices", &LuaGlobalFunctions::GetLowestBotUnitPrices },
  
      { NULL, NULL }
  };
 diff --git a/src/LuaEngine/methods/GlobalMethods.h b/src/LuaEngine/methods/GlobalMethods.h
+index f381732..07ceec4 100644
 --- a/src/LuaEngine/methods/GlobalMethods.h
 +++ b/src/LuaEngine/methods/GlobalMethods.h
-@@ -10,6 +10,8 @@
+@@ -10,6 +10,12 @@
  #include "BindingMap.h"
  #include "ALEDBCRegistry.h"
  
 +#include "AchievementMgr.h"
 +#include "CharacterCache.h"
++#include <algorithm>
++#include <unordered_map>
++#include <unordered_set>
++#include <vector>
  #include "BanMgr.h"
  #include "GameTime.h"
  #include "SharedDefines.h"
-@@ -3582,5 +3584,470 @@
+@@ -3582,5 +3588,740 @@ namespace LuaGlobalFunctions
  
          return luaL_error(L, "Invalid DBC name: %s", dbcName);
      }
@@ -326,6 +336,8 @@ diff --git a/src/LuaEngine/methods/GlobalMethods.h b/src/LuaEngine/methods/Globa
 +        }
 +
 +        CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
++        if (!auction->bidder.IsEmpty())
++            eAuctionMgr->SendAuctionCancelledToBidderMail(auction, trans);
 +        auction->DeleteFromDB(trans);
 +        eAuctionMgr->RemoveAItem(auction->item_guid, true, &trans);
 +        ahCtx.house->RemoveAuction(auction);
@@ -376,6 +388,8 @@ diff --git a/src/LuaEngine/methods/GlobalMethods.h b/src/LuaEngine/methods/Globa
 +                    AuctionEntry* auction = ahCtx.house->GetAuction(auctionId);
 +                    if (auction && auction->owner.IsEmpty())
 +                    {
++                        if (!auction->bidder.IsEmpty())
++                            eAuctionMgr->SendAuctionCancelledToBidderMail(auction, trans);
 +                        auction->DeleteFromDB(trans);
 +                        eAuctionMgr->RemoveAItem(auction->item_guid, true, &trans);
 +                        ahCtx.house->RemoveAuction(auction);
@@ -493,6 +507,272 @@ diff --git a/src/LuaEngine/methods/GlobalMethods.h b/src/LuaEngine/methods/Globa
 +        CharacterDatabase.CommitTransaction(trans);
 +
 +        ALE::Push(L, true);
++        return 1;
++    }
++
++    /**
++     * Returns (botCount, playerCount) for the given auction house without allocating Lua tables.
++     *
++     * @param uint32 houseId : 2 (Alliance), 6 (Horde), or 7 (Neutral)
++     * @return uint32 botCount
++     * @return uint32 playerCount
++     */
++    int GetAuctionCounts(lua_State* L)
++    {
++        uint32 rawHouseId = ALE::CHECKVAL<uint32>(L, 1);
++
++        ResolvedAuctionHouse ahCtx;
++        if (!ResolveAuctionHouse(rawHouseId, ahCtx))
++        {
++            ALE::Push(L, uint32(0));
++            ALE::Push(L, uint32(0));
++            return 2;
++        }
++
++        uint32 botCount = 0;
++        uint32 playerCount = 0;
++        for (auto const& kv : ahCtx.house->GetAuctions())
++        {
++            AuctionEntry const* auction = kv.second;
++            if (!auction)
++                continue;
++            if (auction->owner.IsEmpty())
++                ++botCount;
++            else
++                ++playerCount;
++        }
++
++        ALE::Push(L, botCount);
++        ALE::Push(L, playerCount);
++        return 2;
++    }
++
++    /**
++     * Counts bot-owned (owner == 0) auctions per item entry in C++ and returns (countsTable, totalBotCount).
++     * When optional `filterEntries` ({ [entry] = true }) is supplied, only matching entries are returned in
++     * `countsTable`, avoiding thousands of temporary Lua table allocations on mobile devices.
++     *
++     * @param uint32 houseId
++     * @param table filterEntries = nil
++     * @return table countsByEntry
++     * @return uint32 totalBotCount
++     */
++    int GetBotEntryCounts(lua_State* L)
++    {
++        uint32 rawHouseId = ALE::CHECKVAL<uint32>(L, 1);
++
++        bool hasFilter = lua_istable(L, 2);
++        std::unordered_set<uint32> filterEntries;
++        if (hasFilter)
++        {
++            lua_pushnil(L);
++            while (lua_next(L, 2) != 0)
++            {
++                if (lua_toboolean(L, -1) && lua_type(L, -2) == LUA_TNUMBER)
++                {
++                    lua_Number k = lua_tonumber(L, -2);
++                    if (k > 0)
++                        filterEntries.insert(static_cast<uint32>(k));
++                }
++                lua_pop(L, 1);
++            }
++        }
++
++        ResolvedAuctionHouse ahCtx;
++        if (!ResolveAuctionHouse(rawHouseId, ahCtx))
++        {
++            lua_newtable(L);
++            ALE::Push(L, uint32(0));
++            return 2;
++        }
++
++        std::unordered_map<uint32, uint32> counts;
++        uint32 totalBots = 0;
++        for (auto const& kv : ahCtx.house->GetAuctions())
++        {
++            AuctionEntry const* auction = kv.second;
++            if (!auction || !auction->owner.IsEmpty())
++                continue;
++            ++totalBots;
++            if (!hasFilter || filterEntries.find(auction->item_template) != filterEntries.end())
++                ++counts[auction->item_template];
++        }
++
++        lua_createtable(L, 0, static_cast<int>(counts.size()));
++        int tblIdx = lua_gettop(L);
++        for (auto const& kv : counts)
++        {
++            ALE::Push(L, kv.first);
++            ALE::Push(L, kv.second);
++            lua_rawset(L, tblIdx);
++        }
++
++        ALE::Push(L, totalBots);
++        return 2;
++    }
++
++    /**
++     * Removes up to `maxRemove` oldest (earliest expire_time) bot-owned auctions in C++ within one
++     * CharacterDatabase transaction, while preserving optional per-entry minimum stock floors
++     * (`protectedFloors` = { [entry] = minKeepCount }).
++     *
++     * @param uint32 houseId
++     * @param uint32 maxRemove
++     * @param table protectedFloors = nil
++     * @return uint32 removedCount
++     */
++    int TrimOldestBotAuctions(lua_State* L)
++    {
++        uint32 rawHouseId = ALE::CHECKVAL<uint32>(L, 1);
++        uint32 maxRemove = ALE::CHECKVAL<uint32>(L, 2);
++
++        if (maxRemove == 0)
++        {
++            ALE::Push(L, uint32(0));
++            return 1;
++        }
++
++        ResolvedAuctionHouse ahCtx;
++        if (!ResolveAuctionHouse(rawHouseId, ahCtx))
++        {
++            ALE::Push(L, uint32(0));
++            return 1;
++        }
++
++        std::unordered_map<uint32, uint32> protectedFloors;
++        if (lua_istable(L, 3))
++        {
++            lua_pushnil(L);
++            while (lua_next(L, 3) != 0)
++            {
++                if (lua_type(L, -2) == LUA_TNUMBER && lua_isnumber(L, -1))
++                {
++                    lua_Number k = lua_tonumber(L, -2);
++                    lua_Number v = lua_tonumber(L, -1);
++                    if (k > 0 && v > 0)
++                        protectedFloors[static_cast<uint32>(k)] = static_cast<uint32>(v);
++                }
++                lua_pop(L, 1);
++            }
++        }
++
++        std::vector<AuctionEntry*> bots;
++        std::unordered_map<uint32, uint32> countsByEntry;
++        bots.reserve(ahCtx.house->GetAuctions().size());
++        for (auto const& kv : ahCtx.house->GetAuctions())
++        {
++            AuctionEntry* auction = kv.second;
++            if (!auction || !auction->owner.IsEmpty())
++                continue;
++            ++countsByEntry[auction->item_template];
++            if (auction->bidder.IsEmpty())
++                bots.push_back(auction);
++        }
++
++        if (bots.empty())
++        {
++            ALE::Push(L, uint32(0));
++            return 1;
++        }
++
++        std::sort(bots.begin(), bots.end(), [](AuctionEntry const* a, AuctionEntry const* b)
++        {
++            if (a->expire_time != b->expire_time)
++                return a->expire_time < b->expire_time;
++            return a->Id < b->Id;
++        });
++
++        std::vector<AuctionEntry*> toRemove;
++        toRemove.reserve(std::min<size_t>(maxRemove, bots.size()));
++        for (AuctionEntry* auction : bots)
++        {
++            if (toRemove.size() >= maxRemove)
++                break;
++            auto floorIt = protectedFloors.find(auction->item_template);
++            uint32& cnt = countsByEntry[auction->item_template];
++            if (floorIt != protectedFloors.end() && cnt <= floorIt->second)
++                continue;
++            if (cnt > 0)
++                --cnt;
++            toRemove.push_back(auction);
++        }
++
++        if (toRemove.empty())
++        {
++            ALE::Push(L, uint32(0));
++            return 1;
++        }
++
++        CharacterDatabaseTransaction trans = CharacterDatabase.BeginTransaction();
++        uint32 removed = 0;
++        for (AuctionEntry* auction : toRemove)
++        {
++            auction->DeleteFromDB(trans);
++            eAuctionMgr->RemoveAItem(auction->item_guid, true, &trans);
++            ahCtx.house->RemoveAuction(auction);
++            ++removed;
++        }
++        CharacterDatabase.CommitTransaction(trans);
++
++        ALE::Push(L, removed);
++        return 1;
++    }
++
++    /**
++     * Returns { [entry] = lowestBotUnitPriceCopper } for only the item entries requested in `entriesTable`
++     * ({ [entry] = true }), scanning bot-owned buyouts in C++ without serializing the full auction house.
++     *
++     * @param uint32 houseId
++     * @param table entriesTable
++     * @return table lowestUnitPrices
++     */
++    int GetLowestBotUnitPrices(lua_State* L)
++    {
++        uint32 rawHouseId = ALE::CHECKVAL<uint32>(L, 1);
++        luaL_checktype(L, 2, LUA_TTABLE);
++
++        std::unordered_set<uint32> wantedEntries;
++        lua_pushnil(L);
++        while (lua_next(L, 2) != 0)
++        {
++            if (lua_toboolean(L, -1) && lua_type(L, -2) == LUA_TNUMBER)
++            {
++                lua_Number k = lua_tonumber(L, -2);
++                if (k > 0)
++                    wantedEntries.insert(static_cast<uint32>(k));
++            }
++            lua_pop(L, 1);
++        }
++
++        ResolvedAuctionHouse ahCtx;
++        if (wantedEntries.empty() || !ResolveAuctionHouse(rawHouseId, ahCtx))
++        {
++            lua_newtable(L);
++            return 1;
++        }
++
++        std::unordered_map<uint32, double> lowestUnit;
++        for (auto const& kv : ahCtx.house->GetAuctions())
++        {
++            AuctionEntry const* auction = kv.second;
++            if (!auction || !auction->owner.IsEmpty() || auction->buyout == 0)
++                continue;
++            if (!wantedEntries.find(auction->item_template) != wantedEntries.end())
++                continue;
++            double unitPrice = static_cast<double>(auction->buyout) / static_cast<double>(auction->itemCount > 0 ? auction->itemCount : 1);
++            auto it = lowestUnit.find(auction->item_template);
++            if (it == lowestUnit.end() || unitPrice < it->second)
++                lowestUnit[auction->item_template] = unitPrice;
++        }
++
++        lua_createtable(L, 0, static_cast<int>(lowestUnit.size()));
++        int tblIdx = lua_gettop(L);
++        for (auto const& kv : lowestUnit)
++        {
++            ALE::Push(L, kv.first);
++            lua_pushnumber(L, kv.second);
++            lua_rawset(L, tblIdx);
++        }
 +        return 1;
 +    }
  }

@@ -16,8 +16,8 @@ AHBot.Tiers = {
         PostMax            = 100,
         TrimMin            = 60,
         TrimMax            = 80,
-        BurstBatchSize     = 150,   -- 冷启动每 5 秒批量上架 150 件
-        BurstIntervalSec   = 5,
+        BurstBatchSize     = 80,    -- 冷启动每 8 秒批量上架 80 件（柔化手机瞬时 CPU/写库尖峰）
+        BurstIntervalSec   = 8,
         StapleMinStacks    = 2,
         StapleMaxStacks    = 4,
     },
@@ -30,8 +30,8 @@ AHBot.Tiers = {
         PostMax            = 250,
         TrimMin            = 100,
         TrimMax            = 180,
-        BurstBatchSize     = 200,   -- 冷启动每 5 秒批量上架 200 件
-        BurstIntervalSec   = 5,
+        BurstBatchSize     = 100,   -- 冷启动每 8 秒批量上架 100 件（柔化手机瞬时 CPU/写库尖峰）
+        BurstIntervalSec   = 8,
         StapleMinStacks    = 3,
         StapleMaxStacks    = 6,
     },
@@ -44,8 +44,8 @@ AHBot.Tiers = {
         PostMax            = 400,
         TrimMin            = 200,
         TrimMax            = 300,
-        BurstBatchSize     = 250,   -- 冷启动每 5 秒批量上架 250 件
-        BurstIntervalSec   = 5,
+        BurstBatchSize     = 120,   -- 冷启动每 8 秒批量上架 120 件（柔化手机瞬时 CPU/写库尖峰）
+        BurstIntervalSec   = 8,
         StapleMinStacks    = 4,
         StapleMaxStacks    = 8,
     },

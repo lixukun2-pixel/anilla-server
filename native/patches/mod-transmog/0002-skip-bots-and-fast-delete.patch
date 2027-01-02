@@ -1,0 +1,199 @@
+diff --git a/src/Transmogrification.cpp b/src/Transmogrification.cpp
+index 28c6131..079b4cd 100644
+--- a/src/Transmogrification.cpp
++++ b/src/Transmogrification.cpp
+@@ -1238,12 +1238,15 @@ void Transmogrification::DeleteFakeFromDB(ObjectGuid::LowType itemLowGuid, Chara
+ {
+     ObjectGuid itemGUID = ObjectGuid::Create<HighGuid::Item>(itemLowGuid);
+ 
+-    if (dataMap.find(itemGUID) != dataMap.end())
+-    {
+-        if (entryMap.find(dataMap[itemGUID]) != entryMap.end())
+-            entryMap[dataMap[itemGUID]].erase(itemGUID);
+-        dataMap.erase(itemGUID);
+-    }
++    auto it = dataMap.find(itemGUID);
++    if (it == dataMap.end())
++        return;
++
++    auto ownerIt = entryMap.find(it->second);
++    if (ownerIt != entryMap.end())
++        ownerIt->second.erase(itemGUID);
++    dataMap.erase(it);
++
+     if (trans)
+         (*trans)->Append("DELETE FROM custom_transmogrification WHERE GUID = {}", itemLowGuid);
+     else
+diff --git a/src/transmog_scripts.cpp b/src/transmog_scripts.cpp
+index 741b77c..e5bb789 100644
+--- a/src/transmog_scripts.cpp
++++ b/src/transmog_scripts.cpp
+@@ -27,6 +27,7 @@ Cant transmogrify rediculus items // Foereaper: would be fun to stab people with
+ #include "ObjectMgr.h"
+ #include "DatabaseEnv.h"
+ #include "WorldPacket.h"
++#include "WorldSession.h"
+ #include "Opcodes.h"
+ #include "TemporarySummon.h"
+ #include <algorithm>
+@@ -34,6 +35,11 @@ Cant transmogrify rediculus items // Foereaper: would be fun to stab people with
+ 
+ #define sT sTransmogrification
+ 
++static inline bool IsBotPlayer(Player const* player)
++{
++    return !player || !player->GetSession() || player->GetSession()->IsHeadless();
++}
++
+ static inline const std::string& Tstr(WorldSession* session, uint32 id)
+ {
+     return *session->GetModuleString("mod-transmog", id);
+@@ -1015,7 +1021,7 @@ public:
+ 
+     void OnPlayerEquip(Player* player, Item* it, uint8 /*bag*/, uint8 /*slot*/, bool /*update*/) override
+     {
+-        if (!sT->GetUseCollectionSystem() || !it || player->GetGUID() == _purchasingPlayer)
++        if (IsBotPlayer(player) || !sT->GetUseCollectionSystem() || !it || player->GetGUID() == _purchasingPlayer)
+             return;
+ 
+         AddToDatabase(player, it);
+@@ -1023,7 +1029,7 @@ public:
+ 
+     void OnPlayerStoreNewItem(Player* player, Item* item, uint32 /*count*/) override
+     {
+-        if (!sT->GetUseCollectionSystem() || !item || player->GetGUID() == _purchasingPlayer)
++        if (IsBotPlayer(player) || !sT->GetUseCollectionSystem() || !item || player->GetGUID() == _purchasingPlayer)
+             return;
+ 
+         AddToDatabase(player, item);
+@@ -1031,7 +1037,7 @@ public:
+ 
+     void OnPlayerCreateItem(Player* player, Item* item, uint32 /*count*/) override
+     {
+-        if (!sT->GetUseCollectionSystem() || !item || player->GetGUID() == _purchasingPlayer)
++        if (IsBotPlayer(player) || !sT->GetUseCollectionSystem() || !item || player->GetGUID() == _purchasingPlayer)
+             return;
+ 
+         AddToDatabase(player, item);
+@@ -1039,11 +1045,17 @@ public:
+ 
+     void OnPlayerBeforeStoreOrEquipNewItem(Player* player, uint32 /*vendorslot*/, uint32& /*item*/, uint8 /*count*/, uint8 /*bag*/, uint8 /*slot*/, ItemTemplate const* /*pProto*/, Creature* /*pVendor*/, VendorItem const* /*crItem*/, bool /*bStore*/) override
+     {
++        if (IsBotPlayer(player))
++            return;
++
+         _purchasingPlayer = player->GetGUID();
+     }
+ 
+     void OnPlayerAfterStoreOrEquipNewItem(Player* player, uint32 /*vendorslot*/, Item* item, uint8 /*count*/, uint8 /*bag*/, uint8 /*slot*/, ItemTemplate const* /*pProto*/, Creature* /*pVendor*/, VendorItem const* /*crItem*/, bool /*bStore*/) override
+     {
++        if (IsBotPlayer(player))
++            return;
++
+         _purchasingPlayer.Clear();
+ 
+         if (!sT->GetUseCollectionSystem() || !item)
+@@ -1054,7 +1066,7 @@ public:
+ 
+     bool OnPlayerCanSellItem(Player* player, Item* item, Creature* /*creature*/) override
+     {
+-        if (!sT->GetUseCollectionSystem() || !sT->GetCollectOnVendorSell() || !item)
++        if (IsBotPlayer(player) || !sT->GetUseCollectionSystem() || !sT->GetCollectOnVendorSell() || !item)
+             return true;
+ 
+         ItemTemplate const* itemTemplate = item->GetTemplate();
+@@ -1073,7 +1085,7 @@ public:
+ 
+     void OnPlayerCompleteQuest(Player* player, Quest const* quest) override
+     {
+-        if (!sT->GetUseCollectionSystem() || !quest)
++        if (IsBotPlayer(player) || !sT->GetUseCollectionSystem() || !quest)
+             return;
+         for (uint8 i = 0; i < QUEST_REWARD_CHOICES_COUNT; ++i)
+         {
+@@ -1096,7 +1108,7 @@ public:
+ 
+     void OnPlayerAfterSetVisibleItemSlot(Player* player, uint8 slot, Item *item) override
+     {
+-        if (!item)
++        if (IsBotPlayer(player) || !item)
+             return;
+ 
+         if (uint32 entry = sT->GetFakeEntry(item->GetGUID()))
+@@ -1105,13 +1117,20 @@ public:
+         }
+     }
+ 
+-    void OnPlayerAfterMoveItemFromInventory(Player* /*player*/, Item* it, uint8 /*bag*/, uint8 /*slot*/, bool /*update*/) override
++    void OnPlayerAfterMoveItemFromInventory(Player* player, Item* it, uint8 /*bag*/, uint8 /*slot*/, bool /*update*/) override
+     {
+-        sT->DeleteFakeFromDB(it->GetGUID().GetCounter());
++        if (IsBotPlayer(player) || !it)
++            return;
++
++        if (sT->GetFakeEntry(it->GetGUID()))
++            sT->DeleteFakeFromDB(it->GetGUID().GetCounter());
+     }
+ 
+     void OnPlayerLogin(Player* player) override
+     {
++        if (IsBotPlayer(player))
++            return;
++
+         if (sT->EnableResetRetroActiveAppearances())
+             player->UpdatePlayerSetting("mod-transmog", SETTING_RETROACTIVE_CHECK, 0);
+ 
+@@ -1149,6 +1168,9 @@ public:
+ 
+     void OnPlayerLogout(Player* player) override
+     {
++        if (IsBotPlayer(player))
++            return;
++
+         ObjectGuid pGUID = player->GetGUID();
+         for (Transmogrification::transmog2Data::const_iterator it = sT->entryMap[pGUID].begin(); it != sT->entryMap[pGUID].end(); ++it)
+             sT->dataMap.erase(it->first);
+@@ -1163,6 +1185,9 @@ public:
+ 
+     void OnPlayerBeforeBuyItemFromVendor(Player* player, ObjectGuid vendorguid, uint32 /*vendorslot*/, uint32& itemEntry, uint8 /*count*/, uint8 /*bag*/, uint8 /*slot*/) override
+     {
++        if (IsBotPlayer(player))
++            return;
++
+         Creature* vendor = player->GetMap()->GetCreature(vendorguid);
+         if (!vendor)
+             return;
+@@ -1251,12 +1276,21 @@ public:
+ 
+     bool ShouldTrackValuesUpdatePosByIndex(Unit const* unit, uint8 /*updateType*/, uint16 index) override
+     {
+-        return unit->IsPlayer() && index >= PLAYER_VISIBLE_ITEM_1_ENTRYID && index <= PLAYER_VISIBLE_ITEM_19_ENTRYID && (index & 1);
++        if (!unit->IsPlayer() || IsBotPlayer(unit->ToPlayer()))
++            return false;
++
++        return index >= PLAYER_VISIBLE_ITEM_1_ENTRYID && index <= PLAYER_VISIBLE_ITEM_19_ENTRYID && (index & 1);
+     }
+ 
+     void OnPatchValuesUpdate(Unit const* unit, ByteBuffer& valuesUpdateBuf, BuildValuesCachePosPointers& posPointers, Player* target) override
+     {
+-        if (!unit->IsPlayer())
++        if (!unit->IsPlayer() || !target || posPointers.other.empty())
++            return;
++
++        if (IsBotPlayer(unit->ToPlayer()) || IsBotPlayer(target))
++            return;
++
++        if (sTransmogrification->IsEnabled() && !target->GetPlayerSetting("mod-transmog", SETTING_HIDE_TRANSMOG).value)
+             return;
+ 
+         for (auto it = posPointers.other.begin(); it != posPointers.other.end(); ++it)
+@@ -1264,8 +1298,7 @@ public:
+             uint16 index = it->first;
+             if (index >= PLAYER_VISIBLE_ITEM_1_ENTRYID && index <= PLAYER_VISIBLE_ITEM_19_ENTRYID && (index & 1))
+                 if (Item* item = unit->ToPlayer()->GetItemByPos(INVENTORY_SLOT_BAG_0, ((index - PLAYER_VISIBLE_ITEM_1_ENTRYID) / 2U)))
+-                    if (!sTransmogrification->IsEnabled() || target->GetPlayerSetting("mod-transmog", SETTING_HIDE_TRANSMOG).value)
+-                        valuesUpdateBuf.put(it->second, item->GetEntry());
++                    valuesUpdateBuf.put(it->second, item->GetEntry());
+         }
+     }
+ };

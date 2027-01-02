@@ -255,7 +255,11 @@ private fun WorldRatesCard(world: WorldConfig, unparsed: SnapshotStateMap<String
         RateSetting("任务经验", world.xpQuest, unparsed) { onChange(world.copy(xpQuest = it)) }
         RateSetting("探索经验", world.xpExplore, unparsed) { onChange(world.copy(xpExplore = it)) }
         RateSetting("休息经验倍率", world.restXp, unparsed) { onChange(world.copy(restXp = it)) }
-        RateSetting("物品掉落倍率", world.itemDrop, unparsed, note = "所有品质") { onChange(world.copy(itemDrop = it)) }
+        RateSetting("物品掉落倍率", world.itemDrop, unparsed, note = "影响所有品质装备与材料的掉率百分比") { onChange(world.copy(itemDrop = it)) }
+        IntSetting(
+            "副本/团本 Boss 掉落件数倍率", world.bossDropAmount, WorldConfig.BOSS_DROP_AMOUNT_RANGE, "倍", unparsed,
+            note = "1 = 原版件数；调高可让副本/团本 Boss 每次额外多掉几件装备",
+        ) { onChange(world.copy(bossDropAmount = it)) }
         RateSetting("金币掉落倍率", world.moneyDrop, unparsed) { onChange(world.copy(moneyDrop = it)) }
         RateSetting("荣誉倍率", world.honor, unparsed) { onChange(world.copy(honor = it)) }
         RateSetting("声望倍率", world.reputation, unparsed) { onChange(world.copy(reputation = it)) }
@@ -266,7 +270,7 @@ private fun WorldRatesCard(world: WorldConfig, unparsed: SnapshotStateMap<String
         RateSetting(
             "天赋点倍率", world.talentRate, unparsed,
             range = WorldConfig.TALENT_RATE_RANGE,
-            note = "升级获得的天赋点倍数；修改后对新升级生效",
+            note = "升级获得的天赋点倍数（含宠物）；重启并重登角色后生效",
         ) { onChange(world.copy(talentRate = it)) }
         RateSetting(
             "玩家移动速度倍率", world.moveSpeedPlayer, unparsed,
@@ -276,17 +280,17 @@ private fun WorldRatesCard(world: WorldConfig, unparsed: SnapshotStateMap<String
         RateSetting(
             "装备修理费倍率", world.repairCost, unparsed,
             range = WorldConfig.COST_RATE_RANGE,
-            note = "0 = 免费修理装备",
+            note = "0 = 最低费用（核心每件保底收 1 铜）",
         ) { onChange(world.copy(repairCost = it)) }
         RateSetting(
             "怪物生命倍率", world.creatureHp, unparsed,
             range = WorldConfig.CREATURE_STAT_RANGE,
-            note = "同时作用于普通、精英、稀有及世界首领",
+            note = "作用于普通/精英/稀有/首领；开启「副本缩放」时副本内由该模块接管",
         ) { onChange(world.copy(creatureHp = it)) }
         RateSetting(
             "怪物伤害倍率", world.creatureDamage, unparsed,
             range = WorldConfig.CREATURE_STAT_RANGE,
-            note = "同时作用于普通、精英、稀有及世界首领",
+            note = "同时作用于物理普攻与法术技能；开启「副本缩放」时副本内由该模块接管",
         ) { onChange(world.copy(creatureDamage = it)) }
     }
 }
@@ -296,12 +300,18 @@ private fun WorldCharacterCard(world: WorldConfig, unparsed: SnapshotStateMap<St
     SettingsCard("角色与成长") {
         IntSetting(
             "玩家最高等级", world.maxPlayerLevel, WorldConfig.LEVEL_RANGE, "级", unparsed,
-            note = "80 为巫妖王之怒上限；更高需要自定义客户端数据",
+            note = "80 为巫妖王之怒上限；调低时需同步在「机器人」栏调低机器人最高等级",
         ) { onChange(world.copy(maxPlayerLevel = it)) }
-        IntSetting("初始等级", world.startPlayerLevel, 1..world.maxPlayerLevel, "级", unparsed) {
+        IntSetting(
+            "初始等级", world.startPlayerLevel, 1..world.maxPlayerLevel, "级", unparsed,
+            note = "仅对新建角色生效",
+        ) {
             onChange(world.copy(startPlayerLevel = it))
         }
-        IntSetting("死亡骑士初始等级", world.startHeroicPlayerLevel, 1..world.maxPlayerLevel, "级", unparsed) {
+        IntSetting(
+            "死亡骑士初始等级", world.startHeroicPlayerLevel, 1..world.maxPlayerLevel, "级", unparsed,
+            note = "仅对新建死亡骑士生效（出生任务区默认按 55 级设计）",
+        ) {
             onChange(world.copy(startHeroicPlayerLevel = it))
         }
         IntSetting(
@@ -311,7 +321,10 @@ private fun WorldCharacterCard(world: WorldConfig, unparsed: SnapshotStateMap<St
         IntSetting(
             "每服死亡骑士数量上限", world.heroicCharactersPerRealm, WorldConfig.HEROIC_CHARS_RANGE, "个", unparsed,
         ) { onChange(world.copy(heroicCharactersPerRealm = it)) }
-        IntSetting("初始金币", world.startGold, WorldConfig.START_GOLD_RANGE, "金币", unparsed) {
+        IntSetting(
+            "初始金币", world.startGold, WorldConfig.START_GOLD_RANGE, "金币", unparsed,
+            note = "仅对新建角色生效（普通职业与死亡骑士同步生效）",
+        ) {
             onChange(world.copy(startGold = it))
         }
         IntSetting(
@@ -325,20 +338,20 @@ private fun WorldCharacterCard(world: WorldConfig, unparsed: SnapshotStateMap<St
         Toggle("洗天赋免费", "重置天赋不消耗金币", world.noResetTalentsCost) {
             onChange(world.copy(noResetTalentsCost = it))
         }
-        Toggle("升级自动满武器与防御技能", "登录或升级时自动拉满当前等级的武器与防御熟练度", world.alwaysMaxWeaponSkill) {
+        Toggle("升级自动满武器与防御技能", "仅在升级或新建角色时拉满武器与防御熟练度；满级老号请开下方选项", world.alwaysMaxWeaponSkill) {
             onChange(world.copy(alwaysMaxWeaponSkill = it))
         }
-        Toggle("升级自动满全部技能", "登录或升级时所有技能自动拉满至当前等级上限", world.alwaysMaxSkillForLevel) {
+        Toggle("登录/升级自动满战斗技能", "登录或升级时自动拉满武器/防御/徒手等随等级成长的技能（不含专业与骑术）", world.alwaysMaxSkillForLevel) {
             onChange(world.copy(alwaysMaxSkillForLevel = it))
         }
         Choice(
             "跳过开场动画", world.skipCinematics,
             listOf(0 to "每次播放", 1 to "同种族首次", 2 to "全部跳过"),
         ) { onChange(world.copy(skipCinematics = it)) }
-        Toggle("新角色全地图已探索", "新建角色自动点亮全部世界地图迷雾", world.startMapsExplored) {
+        Toggle("新角色全地图已探索", "新建角色首次登录时自动点亮全部世界地图迷雾（老角色不回溯）", world.startMapsExplored) {
             onChange(world.copy(startMapsExplored = it))
         }
-        Toggle("解锁全部飞行点", "新角色知道双方阵营的所有飞行点", world.allFlightPaths) {
+        Toggle("解锁全部飞行点", "登录即解锁双方阵营的全部飞行点（老角色重登同样生效）", world.allFlightPaths) {
             onChange(world.copy(allFlightPaths = it))
         }
         Choice(
@@ -347,7 +360,7 @@ private fun WorldCharacterCard(world: WorldConfig, unparsed: SnapshotStateMap<St
         ) { onChange(world.copy(instantFlightPaths = it)) }
         IntSetting(
             "死亡装备耐久损失", world.durabilityLossOnDeath, WorldConfig.PERCENT_RANGE, "%", unparsed,
-            note = "0 = 死亡不掉耐久（客户端提示文本仍会显示 10%）",
+            note = "0 = 死亡与灵魂医者复活均不掉耐久（客户端仍会固定显示 10% 提示）",
         ) { onChange(world.copy(durabilityLossOnDeath = it)) }
         IntSetting(
             "复活虚弱起始等级", world.deathSicknessLevel, WorldConfig.DEATH_SICKNESS_RANGE, "级", unparsed,
@@ -770,7 +783,7 @@ private fun AhBotCard(config: AhBotConfig, unparsed: SnapshotStateMap<String, Bo
         if (!config.enabled) return@SettingsCard
 
         val presets = AhBotConfig.TIER_PRESETS
-        val selectedIdx = presets.indexOfFirst { it.id == config.tier }.coerceAtLeast(1)
+        val selectedIdx = presets.indexOfFirst { it.id == config.tier }.let { if (it >= 0) it else 1 }
         val activePreset = presets[selectedIdx]
         Choice(
             "库存与刷新规模预设",

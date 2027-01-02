@@ -23,7 +23,7 @@ class RealmSettingsTest {
 
     private val changed = RealmSettings(
         world = WorldConfig(
-            xpKill = 3f, xpQuest = 2.5f, restXp = 4f, itemDrop = 2f, skillGain = 2,
+            xpKill = 3f, xpQuest = 2.5f, restXp = 4f, itemDrop = 2f, bossDropAmount = 3, skillGain = 2,
             talentRate = 2f, moveSpeedPlayer = 1.5f, repairCost = 0f, creatureHp = 0.8f, creatureDamage = 0.75f,
             maxPlayerLevel = 70, startPlayerLevel = 10, startHeroicPlayerLevel = 60,
             minLevelForHeroicCharacter = 0, heroicCharactersPerRealm = 5, startGold = 5,
@@ -246,16 +246,25 @@ class RealmSettingsTest {
     fun ratesAndMoneyRenderForTheConf() {
         val world = changed.world.overrides()
         assertEquals("3", world["Rate.XP.Kill"])
+        assertEquals("3", world["Rate.XP.Pet"])
         assertEquals("2.5", world["Rate.XP.Quest"])
+        assertEquals("2.5", world["Rate.XP.Quest.DF"])
         assertEquals("4", world["Rate.Rest.Offline.InWilderness"])
         assertEquals("2", world["Rate.Drop.Item.Artifact"])
+        assertEquals("3", world["Rate.Drop.Item.ReferencedAmount"])
+        assertEquals("3", world["Rate.Drop.Item.GroupAmount"])
         assertEquals("2", world["SkillGain.Defense"])
         assertEquals("2", world["Rate.Talent"])
+        assertEquals("2", world["Rate.Talent.Pet"])
         assertEquals("1.5", world["Rate.MoveSpeed.Player"])
         assertEquals("0", world["Rate.RepairCost"])
         assertEquals("0.8", world["Rate.Creature.Elite.WORLDBOSS.HP"])
         assertEquals("0.75", world["Rate.Creature.Normal.Damage"])
+        assertEquals("0.75", world["Rate.Creature.Elite.WORLDBOSS.SpellDamage"])
         assertEquals("50000", world["StartPlayerMoney"])
+        assertEquals("50000", world["StartHeroicPlayerMoney"])
+        assertEquals("0", world["DurabilityLoss.OnDeath"])
+        assertEquals("0", world["DurabilityLoss.OnSpiritResurrect"])
         assertEquals("11", world["MaxPrimaryTradeSkill"])
         assertEquals("0", world["MailDeliveryDelay"])
         assertEquals("0", world["MinPetitionSigns"])
@@ -294,6 +303,7 @@ class RealmSettingsTest {
         assertTrue(errors(RealmSettings(WorldConfig(maxPlayerLevel = 60, startHeroicPlayerLevel = 61))).contains("StartHeroicPlayerLevel"))
         assertTrue(errors(RealmSettings(WorldConfig(maxPlayerLevel = 101))).contains("MaxPlayerLevel must be 1-100"))
         assertTrue(errors(RealmSettings(WorldConfig(xpKill = Float.NaN))).contains("Rate.XP.Kill"))
+        assertTrue(errors(RealmSettings(WorldConfig(bossDropAmount = 0))).contains("Rate.Drop.Item.ReferencedAmount"))
         assertTrue(errors(RealmSettings(WorldConfig(talentRate = 0.5f))).contains("Rate.Talent"))
         assertTrue(errors(RealmSettings(WorldConfig(moveSpeedPlayer = 0.1f))).contains("Rate.MoveSpeed.Player"))
         assertTrue(errors(RealmSettings(WorldConfig(creatureHp = 0f))).contains("Rate.Creature.Normal.HP"))
@@ -328,5 +338,6 @@ class RealmSettingsTest {
         assertTrue(lua.contains("InstantGoldMail = false"))
         assertTrue(lua.contains("MinWaitSec = 60"))
         assertTrue(lua.contains("OverpriceMaxRatio = 1.50"))
+        assertTrue(AhBotConfig(tier = AhBotConfig.TIER_LIGHT).renderLuaOverrides().contains("Tier = \"light\""))
     }
 }

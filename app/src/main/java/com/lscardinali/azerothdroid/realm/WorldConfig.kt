@@ -18,6 +18,8 @@ data class WorldConfig(
     val restXp: Float = 1f,
     /** Item drop chance for every quality, poor to artifact, and reference loot. */
     val itemDrop: Float = 1f,
+    /** Boss & group loot drop count multiplier (ReferencedAmount & GroupAmount, whole numbers in core). */
+    val bossDropAmount: Int = 1,
     val moneyDrop: Float = 1f,
     val honor: Float = 1f,
     val reputation: Float = 1f,
@@ -116,15 +118,19 @@ data class WorldConfig(
 ) {
     fun overrides(): Map<String, String> = buildMap {
         put(XP_KILL, rate(xpKill))
+        put(XP_PET, rate(xpKill))
         put(XP_QUEST, rate(xpQuest))
+        put(XP_QUEST_DF, rate(xpQuest))
         put(XP_EXPLORE, rate(xpExplore))
         REST_XP_KEYS.forEach { put(it, rate(restXp)) }
         ITEM_DROP_KEYS.forEach { put(it, rate(itemDrop)) }
+        BOSS_DROP_AMOUNT_KEYS.forEach { put(it, bossDropAmount.toString()) }
         put(MONEY_DROP, rate(moneyDrop))
         put(HONOR, rate(honor))
         put(REPUTATION, rate(reputation))
         SKILL_GAIN_KEYS.forEach { put(it, skillGain.toString()) }
         put(TALENT_RATE, rate(talentRate))
+        put(TALENT_PET_RATE, rate(talentRate))
         put(MOVE_SPEED_PLAYER, rate(moveSpeedPlayer))
         put(REPAIR_COST, rate(repairCost))
         CREATURE_HP_KEYS.forEach { put(it, rate(creatureHp)) }
@@ -135,7 +141,9 @@ data class WorldConfig(
         put(START_HEROIC_PLAYER_LEVEL, startHeroicPlayerLevel.toString())
         put(MIN_LEVEL_HEROIC_CHAR, minLevelForHeroicCharacter.toString())
         put(HEROIC_CHARS_PER_REALM, heroicCharactersPerRealm.toString())
-        put(START_PLAYER_MONEY, (startGold.toLong() * COPPER_PER_GOLD).toString())
+        val startCopper = startGold.toLong() * COPPER_PER_GOLD
+        put(START_PLAYER_MONEY, startCopper.toString())
+        put(START_HEROIC_PLAYER_MONEY, if (startGold == 0) DEFAULT_HEROIC_START_COPPER.toString() else startCopper.toString())
         put(MAX_PRIMARY_TRADE_SKILL, maxPrimaryTradeSkill.toString())
         put(MIN_DUAL_SPEC_LEVEL, minDualSpecLevel.toString())
         put(NO_RESET_TALENTS_COST, flag(noResetTalentsCost))
@@ -146,6 +154,8 @@ data class WorldConfig(
         put(ALL_FLIGHT_PATHS, flag(allFlightPaths))
         put(INSTANT_FLIGHT_PATHS, instantFlightPaths.toString())
         put(DURABILITY_LOSS_ON_DEATH, durabilityLossOnDeath.toString())
+        val spiritResurrectLoss = if (durabilityLossOnDeath == 0) 0 else ((durabilityLossOnDeath * 25) / 10).coerceIn(1, 100)
+        put(DURABILITY_LOSS_ON_SPIRIT_RESURRECT, spiritResurrectLoss.toString())
         put(DEATH_SICKNESS_LEVEL, deathSicknessLevel.toString())
         put(QUESTS_IGNORE_RAID, flag(questsIgnoreRaid))
 
@@ -184,6 +194,7 @@ data class WorldConfig(
         check(XP_EXPLORE, xpExplore)
         check(REST_XP_KEYS.first(), restXp)
         check(ITEM_DROP_KEYS.first(), itemDrop)
+        check(BOSS_DROP_AMOUNT_KEYS.first(), bossDropAmount, BOSS_DROP_AMOUNT_RANGE)
         check(MONEY_DROP, moneyDrop)
         check(HONOR, honor)
         check(REPUTATION, reputation)
@@ -222,7 +233,9 @@ data class WorldConfig(
 
     companion object {
         const val XP_KILL = "Rate.XP.Kill"
+        const val XP_PET = "Rate.XP.Pet"
         const val XP_QUEST = "Rate.XP.Quest"
+        const val XP_QUEST_DF = "Rate.XP.Quest.DF"
         const val XP_EXPLORE = "Rate.XP.Explore"
         val REST_XP_KEYS = listOf(
             "Rate.Rest.InGame", "Rate.Rest.Offline.InTavernOrCity", "Rate.Rest.Offline.InWilderness",
@@ -231,6 +244,10 @@ data class WorldConfig(
             "Rate.Drop.Item.Poor", "Rate.Drop.Item.Normal", "Rate.Drop.Item.Uncommon", "Rate.Drop.Item.Rare",
             "Rate.Drop.Item.Epic", "Rate.Drop.Item.Legendary", "Rate.Drop.Item.Artifact", "Rate.Drop.Item.Referenced",
         )
+        val BOSS_DROP_AMOUNT_KEYS = listOf(
+            "Rate.Drop.Item.ReferencedAmount",
+            "Rate.Drop.Item.GroupAmount",
+        )
         const val MONEY_DROP = "Rate.Drop.Money"
         const val HONOR = "Rate.Honor"
         const val REPUTATION = "Rate.Reputation.Gain"
@@ -238,6 +255,7 @@ data class WorldConfig(
             "SkillGain.Crafting", "SkillGain.Gathering", "SkillGain.Weapon", "SkillGain.Defense",
         )
         const val TALENT_RATE = "Rate.Talent"
+        const val TALENT_PET_RATE = "Rate.Talent.Pet"
         const val MOVE_SPEED_PLAYER = "Rate.MoveSpeed.Player"
         const val REPAIR_COST = "Rate.RepairCost"
         val CREATURE_HP_KEYS = listOf(
@@ -253,6 +271,11 @@ data class WorldConfig(
             "Rate.Creature.Elite.RARE.Damage",
             "Rate.Creature.Elite.RAREELITE.Damage",
             "Rate.Creature.Elite.WORLDBOSS.Damage",
+            "Rate.Creature.Normal.SpellDamage",
+            "Rate.Creature.Elite.Elite.SpellDamage",
+            "Rate.Creature.Elite.RARE.SpellDamage",
+            "Rate.Creature.Elite.RAREELITE.SpellDamage",
+            "Rate.Creature.Elite.WORLDBOSS.SpellDamage",
         )
 
         const val MAX_PLAYER_LEVEL = "MaxPlayerLevel"
@@ -261,6 +284,7 @@ data class WorldConfig(
         const val MIN_LEVEL_HEROIC_CHAR = "CharacterCreating.MinLevelForHeroicCharacter"
         const val HEROIC_CHARS_PER_REALM = "HeroicCharactersPerRealm"
         const val START_PLAYER_MONEY = "StartPlayerMoney"
+        const val START_HEROIC_PLAYER_MONEY = "StartHeroicPlayerMoney"
         const val MAX_PRIMARY_TRADE_SKILL = "MaxPrimaryTradeSkill"
         const val MIN_DUAL_SPEC_LEVEL = "MinDualSpecLevel"
         const val NO_RESET_TALENTS_COST = "NoResetTalentsCost"
@@ -271,6 +295,7 @@ data class WorldConfig(
         const val ALL_FLIGHT_PATHS = "AllFlightPaths"
         const val INSTANT_FLIGHT_PATHS = "InstantFlightPaths"
         const val DURABILITY_LOSS_ON_DEATH = "DurabilityLoss.OnDeath"
+        const val DURABILITY_LOSS_ON_SPIRIT_RESURRECT = "DurabilityLoss.OnSpiritResurrect"
         const val DEATH_SICKNESS_LEVEL = "Death.SicknessLevel"
         const val QUESTS_IGNORE_RAID = "Quests.IgnoreRaid"
 
@@ -300,6 +325,7 @@ data class WorldConfig(
 
         /** The dist gives no bounds for rates; 0 (none) to 100x covers every sane server. */
         val RATE_RANGE = 0f..100f
+        val BOSS_DROP_AMOUNT_RANGE = 1..10
         val TALENT_RATE_RANGE = 1f..10f
         val MOVE_SPEED_RANGE = 0.5f..5f
         val COST_RATE_RANGE = 0f..10f
@@ -323,6 +349,7 @@ data class WorldConfig(
         /** Dist: max 250, min the max aggro radius (45) at the default aggro rate. */
         val VISIBILITY_RANGE = 45..250
         private const val COPPER_PER_GOLD = 10_000
+        private const val DEFAULT_HEROIC_START_COPPER = 2_000
 
         val DEFAULT = WorldConfig()
 

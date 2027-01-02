@@ -32,6 +32,9 @@ AHBot.LevelBuckets    = {}      -- [bracket(1..16)] = { itemInfo, ... }
 AHBot.PlayerFirstSeen = {}      -- [auctionId] = timestamp
 AHBot.BotAccountIds   = {}      -- [accountId] = true
 AHBot.OwnerIsBotCache = {}      -- [charGuidLow] = bool
+AHBot.KnownFactions   = { alliance = false, horde = false } -- 启动查库一次 + 在线真人实时并入，免周期查库
+AHBot.StapleFilter    = {}      -- [entry] = true（供 C++ GetBotEntryCounts 过滤刚需计数）
+AHBot.StapleFloorMap  = {}      -- [entry] = minKeepCount（供 C++ TrimOldestBotAuctions 保护保底组数）
 AHBot.DailyStats      = { day = "", boughtCount = 0, spentCopper = 0 }
 AHBot.Ready           = false
 AHBot.BurstActive     = false
@@ -101,8 +104,25 @@ local function IsCharOwnedByBot(charGuidLow)
     return isBot
 end
 
+-- 启动时一次性扫描已有真人角色所属阵营，避免后续每次刷新都在主线程同步查库
+local function RefreshKnownFactionsFromDB()
+    local known = { alliance = false, horde = false }
+    local q = CharDBQuery("SELECT DISTINCT account, race FROM characters")
+    if q then
+        repeat
+            local accId = q:GetUInt32(0)
+            local race = q:GetUInt8(1)
+            if not AHBot.BotAccountIds[accId] then
+                if ALLIANCE_RACES[race] then known.alliance = true end
+                if HORDE_RACES[race] then known.horde = true end
+            end
+        until not q:NextRow()
+    end
+    AHBot.KnownFactions = known
+end
+
 -- 根据配置决定本次需要维护哪些拍卖行及各自库存倍率
-local function GetManagedHouses()
+local function GetManagedHouses(onlineHumans)
     if IsTwoSideAuctionEnabled() then
         return { { id = HOUSE_NEUTRAL, scale = 1.0 } }
     end
@@ -118,27 +138,20 @@ local function GetManagedHouses()
         }
     end
 
-    -- 探测数据库及在线真人所属阵营
-    local hasAlliance = false
-    local hasHorde = false
-
-    local humans = GetOnlineHumans()
+    -- 合并在线真人所属阵营到内存缓存（新阵营建号上线即刻感知，零周期查库）
+    local known = AHBot.KnownFactions
+    local humans = onlineHumans or GetOnlineHumans()
     for _, p in ipairs(humans) do
         local team = p:GetTeam()
-        if team == 0 then hasAlliance = true elseif team == 1 then hasHorde = true end
+        if team == 0 then
+            known.alliance = true
+        elseif team == 1 then
+            known.horde = true
+        end
     end
 
-    local q = CharDBQuery("SELECT DISTINCT account, race FROM characters")
-    if q then
-        repeat
-            local accId = q:GetUInt32(0)
-            local race = q:GetUInt8(1)
-            if not AHBot.BotAccountIds[accId] then
-                if ALLIANCE_RACES[race] then hasAlliance = true end
-                if HORDE_RACES[race] then hasHorde = true end
-            end
-        until not q:NextRow()
-    end
+    local hasAlliance = known.alliance
+    local hasHorde = known.horde
 
     -- 新服还没建角色时，双阵营都预先铺货，保证建完号进城即可看到满仓拍卖行
     if not hasAlliance and not hasHorde then
@@ -200,6 +213,7 @@ end
 -- 启动时构建 NPC 商人白名单与可上架货池缓存
 local function BuildCaches()
     RefreshBotAccountSet()
+    RefreshKnownFactionsFromDB()
 
     -- 1. NPC 无限金币商品缓存（防倒卖 NPC 货刷金）
     local vendorSet = {}
@@ -267,9 +281,15 @@ local function BuildCaches()
         until not iq:NextRow()
     end
 
-    -- 确保刚需清单里的物品均加载到 ItemsByEntry
+    -- 确保刚需清单里的物品均加载到 ItemsByEntry，并预建供 C++ 原生统计/淘汰使用的索引表
+    AHBot.StapleFilter = {}
+    AHBot.StapleFloorMap = {}
+    local stapleFloor = (AHBot.ActiveTier and AHBot.ActiveTier.StapleMinStacks) or 3
     for _, st in ipairs(AHBot.StaplesList) do
-        GetOrLoadItemInfo(st[1])
+        local entry = st[1]
+        GetOrLoadItemInfo(entry)
+        AHBot.StapleFilter[entry] = true
+        AHBot.StapleFloorMap[entry] = stapleFloor
     end
 
     PrintInfo(string.format("[AHBot] 缓存就绪：货池 %d 件（材料 %d / 消耗 %d / 装备 %d / 宝石雕文 %d / 其他 %d），档位：%s",
@@ -395,16 +415,18 @@ local function PostBatchForHouse(houseId, wantCount, botCountsByEntry, playerLev
 end
 
 -- 单轮常规刷新 / 冷启动急速铺货
+-- 返回 (stillNeedsBurst, deferred)
 function AHBot.RunRefreshTick(isBurst, isManual)
-    if not AHBot.Ready or not AHBot.Config.Enabled then return false end
+    if not AHBot.Ready or not AHBot.Config.Enabled then return false, false end
 
     local humans, inInstance = GetOnlineHumans()
-    if not isManual and not isBurst then
-        if AHBot.Config.PauseWhenNoRealPlayer and #humans == 0 then
-            return false
-        end
+    if not isManual then
         if AHBot.Config.DeferInInstance and inInstance then
-            return false
+            -- 冷启动铺货与日常轮换均在真人处于副本/团本/战场时让路，避免战斗掉帧
+            return isBurst, true
+        end
+        if not isBurst and AHBot.Config.PauseWhenNoRealPlayer and #humans == 0 then
+            return false, false
         end
     end
 
@@ -414,62 +436,50 @@ function AHBot.RunRefreshTick(isBurst, isManual)
     end
 
     local tier = AHBot.ActiveTier
-    local houses = GetManagedHouses()
+    local houses = GetManagedHouses(humans)
     local stillNeedsBurst = false
     local totalAdded = 0
     local totalTrimmed = 0
-
-    -- 构建刚需集合用于轮换保护
-    local stapleSet = {}
-    for _, st in ipairs(AHBot.StaplesList) do stapleSet[st[1]] = true end
+    local emptyFilter = {}
 
     for _, h in ipairs(houses) do
         local houseId = h.id
         local scale = h.scale
         local minTarget = math.max(50, math.floor(tier.MinItems * scale))
         local maxTarget = math.max(minTarget + 50, math.floor(tier.MaxItems * scale))
+        local useStaples = AHBot.Config.StaplesResident and (scale >= 0.5)
 
-        local botAuctions = GetAuctions(houseId, 1) or {}
-        local currentCount = #botAuctions
+        local botCountsByEntry, currentCount = GetBotEntryCounts(houseId, useStaples and AHBot.StapleFilter or emptyFilter)
+        botCountsByEntry = botCountsByEntry or {}
+        currentCount = currentCount or 0
 
-        local botCountsByEntry = {}
-        for _, a in ipairs(botAuctions) do
-            botCountsByEntry[a.entry] = (botCountsByEntry[a.entry] or 0) + 1
-        end
-
-        -- 阶段 1：低于目标下限 80% -> 急速铺货（单事务批量上架）
+        -- 阶段 1：低于目标下限 80% -> 冷启动批量铺货（单事务批量上架，零全表拷贝）
         if currentCount < math.floor(minTarget * 0.80) then
             local burstSize = math.max(40, math.floor(tier.BurstBatchSize * scale))
             local toPost = math.min(burstSize, maxTarget - currentCount)
-            local added = PostBatchForHouse(houseId, toPost, botCountsByEntry, playerLevels, scale >= 0.5)
+            local added = PostBatchForHouse(houseId, toPost, botCountsByEntry, playerLevels, useStaples)
             totalAdded = totalAdded + added
-            if (currentCount + added) < math.floor(minTarget * 0.90) then
+            if added > 0 and (currentCount + added) < math.floor(minTarget * 0.90) then
                 stillNeedsBurst = true
             end
         elseif not isBurst then
-            -- 阶段 2：日常营业轮换（先淘汰一批最旧/快过期机器人旧货，再批量补新货）
+            -- 阶段 2：日常营业轮换（C++ 原生按过期时间淘汰旧货，再单事务补新货）
             local trimWanted = math.floor(math.random(tier.TrimMin, tier.TrimMax) * scale)
             if currentCount > maxTarget then
                 trimWanted = math.max(trimWanted, currentCount - maxTarget + math.floor(tier.PostMin * scale))
             end
 
             if trimWanted > 0 and currentCount > math.floor(minTarget * 0.5) then
-                table.sort(botAuctions, function(a, b) return (a.expireTime or 0) < (b.expireTime or 0) end)
-                local trimIds = {}
-                local stapleFloor = tier.StapleMinStacks or 3
-                for _, a in ipairs(botAuctions) do
-                    if #trimIds >= trimWanted then break end
-                    local cnt = botCountsByEntry[a.entry] or 0
-                    -- 不把刚需常驻物品削到保底组数以下
-                    if (not stapleSet[a.entry]) or cnt > stapleFloor then
-                        table.insert(trimIds, a.id)
-                        botCountsByEntry[a.entry] = cnt - 1
+                local removed = TrimOldestBotAuctions(houseId, trimWanted, useStaples and AHBot.StapleFloorMap or nil) or 0
+                totalTrimmed = totalTrimmed + removed
+                if removed > 0 then
+                    if useStaples then
+                        botCountsByEntry, currentCount = GetBotEntryCounts(houseId, AHBot.StapleFilter)
+                        botCountsByEntry = botCountsByEntry or {}
+                        currentCount = currentCount or 0
+                    else
+                        currentCount = math.max(0, currentCount - removed)
                     end
-                end
-                if #trimIds > 0 then
-                    local removed = RemoveAuctionBatch(houseId, trimIds) or 0
-                    totalTrimmed = totalTrimmed + removed
-                    currentCount = math.max(0, currentCount - removed)
                 end
             end
 
@@ -479,7 +489,7 @@ function AHBot.RunRefreshTick(isBurst, isManual)
             end
             postWanted = math.min(postWanted, math.max(0, maxTarget - currentCount))
             if postWanted > 0 then
-                local added = PostBatchForHouse(houseId, postWanted, botCountsByEntry, playerLevels, scale >= 0.5)
+                local added = PostBatchForHouse(houseId, postWanted, botCountsByEntry, playerLevels, useStaples)
                 totalAdded = totalAdded + added
             end
         end
@@ -490,23 +500,24 @@ function AHBot.RunRefreshTick(isBurst, isManual)
             isBurst and "急速铺货" or "日常刷新", totalTrimmed, totalAdded))
     end
 
-    return stillNeedsBurst
+    return stillNeedsBurst, false
 end
 
--- 调度冷启动急速铺货循环，铺满后自动停止
+-- 调度冷启动急速铺货循环，铺满后自动停止；副本期间自动退避至 30 秒重试
 local function ScheduleBurstIfNeeded()
     if AHBot.BurstActive or not AHBot.Config.Enabled then return end
     AHBot.BurstActive = true
-    local intervalMs = math.max(2000, (AHBot.ActiveTier.BurstIntervalSec or 5) * 1000)
+    local intervalMs = math.max(2000, (AHBot.ActiveTier.BurstIntervalSec or 8) * 1000)
+    local deferIntervalMs = math.max(intervalMs, 30000)
 
     local function BurstStep()
         if not AHBot.Config.Enabled then
             AHBot.BurstActive = false
             return
         end
-        local needMore = AHBot.RunRefreshTick(true, false)
+        local needMore, deferred = AHBot.RunRefreshTick(true, false)
         if needMore then
-            CreateLuaEvent(BurstStep, intervalMs, 1)
+            CreateLuaEvent(BurstStep, deferred and deferIntervalMs or intervalMs, 1)
         else
             AHBot.BurstActive = false
             PrintInfo("[AHBot] 冷启动急速铺货已达目标库存，转入日常轮换节奏。")
@@ -534,7 +545,7 @@ function AHBot.RunPlayerBuyerScan(ignoreWait)
     end
     local dailyBudgetCopper = (pb.DailyBudgetGold or 50000) * 10000
 
-    local houses = GetManagedHouses()
+    local houses = GetManagedHouses(humans)
     local now = os.time()
     local boughtCount = 0
     local spentCopper = 0
@@ -544,24 +555,21 @@ function AHBot.RunPlayerBuyerScan(ignoreWait)
         local houseId = h.id
         local playerAuctions = GetAuctions(houseId, 2) or {}
         if #playerAuctions > 0 then
-            -- 仅在存在玩家挂单时，一次性索引该拍卖行机器人同款最低单价（用于防倒卖护栏）
-            local lowestBotUnit = {}
-            local botAuctions = GetAuctions(houseId, 1) or {}
-            for _, ba in ipairs(botAuctions) do
-                if ba.buyout and ba.buyout > 0 then
-                    local u = ba.buyout / math.max(1, ba.count or 1)
-                    local prev = lowestBotUnit[ba.entry]
-                    if (not prev) or u < prev then
-                        lowestBotUnit[ba.entry] = u
-                    end
+            -- 先过滤真人挂单并收集涉及物品 ID，由 C++ 原生仅查询这几件物品的机器人最低单价（零全表拷贝）
+            local humanAuctions = {}
+            local neededEntries = {}
+            for _, pa in ipairs(playerAuctions) do
+                if not IsCharOwnedByBot(pa.owner) then
+                    table.insert(humanAuctions, pa)
+                    neededEntries[pa.entry] = true
                 end
             end
 
-            for _, pa in ipairs(playerAuctions) do
-                if AHBot.DailyStats.spentCopper >= dailyBudgetCopper then break end
+            if #humanAuctions > 0 then
+                local lowestBotUnit = GetLowestBotUnitPrices(houseId, neededEntries) or {}
+                for _, pa in ipairs(humanAuctions) do
+                    if AHBot.DailyStats.spentCopper >= dailyBudgetCopper then break end
 
-                -- 忽略随机机器人账号的挂单，只收购真人玩家商品
-                if not IsCharOwnedByBot(pa.owner) then
                     local firstSeen = AHBot.PlayerFirstSeen[pa.id]
                     if not firstSeen then
                         firstSeen = now
@@ -666,10 +674,9 @@ local function OnAhbotCommand(_, player, command)
             cfg.PlayerBuy.InstantGoldMail and "金币立即到账" or "原版1小时延迟"))
         local houses = GetManagedHouses()
         for _, h in ipairs(houses) do
-            local bots = GetAuctions(h.id, 1) or {}
-            local players = GetAuctions(h.id, 2) or {}
+            local botCount, playerCount = GetAuctionCounts(h.id)
             reply(string.format("  %s(#%d)：机器人 %d 件，玩家 %d 件",
-                HOUSE_NAMES[h.id] or tostring(h.id), h.id, #bots, #players))
+                HOUSE_NAMES[h.id] or tostring(h.id), h.id, botCount or 0, playerCount or 0))
         end
         reply(string.format("今日收购：%d 件，支出 %s",
             AHBot.DailyStats.boughtCount or 0, AHBot.FormatMoney(AHBot.DailyStats.spentCopper or 0)))
@@ -732,17 +739,12 @@ local function OnAhbotCommand(_, player, command)
         local houses = { HOUSE_ALLIANCE, HOUSE_HORDE, HOUSE_NEUTRAL }
         local removedTotal = 0
         for _, hid in ipairs(houses) do
-            local bots = GetAuctions(hid, 1) or {}
-            local chunk = {}
-            for _, a in ipairs(bots) do
-                table.insert(chunk, a.id)
-                if #chunk >= 500 then
-                    removedTotal = removedTotal + (RemoveAuctionBatch(hid, chunk) or 0)
-                    chunk = {}
-                end
-            end
-            if #chunk > 0 then
-                removedTotal = removedTotal + (RemoveAuctionBatch(hid, chunk) or 0)
+            local guard = 0
+            while guard < 200 do
+                guard = guard + 1
+                local n = TrimOldestBotAuctions(hid, 500) or 0
+                removedTotal = removedTotal + n
+                if n < 500 then break end
             end
         end
         reply(string.format("已清空 %d 件机器人挂单（玩家挂单已保留）。", removedTotal))
@@ -756,8 +758,9 @@ end
 -- 初始化引擎并启动定时器
 local function StartAhbotEngine()
     -- 安全检测：确认 C++ 桥接补丁已就绪
-    if not AddAuctionBatch or not GetAuctions or not BuyoutAuction or not RemoveAuctionBatch then
-        PrintError("[AHBot] 缺少 mod-ale 拍卖行原生接口（请确认已编入 0002-auction-lua-api.patch）")
+    if not AddAuctionBatch or not GetAuctions or not BuyoutAuction or not RemoveAuctionBatch
+        or not GetAuctionCounts or not GetBotEntryCounts or not TrimOldestBotAuctions or not GetLowestBotUnitPrices then
+        PrintError("[AHBot] 缺少 mod-ale 拍卖行原生接口（请确认已编入最新 0002-auction-lua-api.patch）")
         return
     end
 

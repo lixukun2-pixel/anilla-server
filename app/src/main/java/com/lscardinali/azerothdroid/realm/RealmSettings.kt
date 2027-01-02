@@ -28,7 +28,7 @@ data class RealmSettings(
     fun errors(): List<String> =
         world.errors() + bots.errors() + autoBalance.errors() + progression.errors() + llmChatter.errors() + ahBot.errors() + transmog.errors() + buildList {
             if (bots.maxLevel > world.maxPlayerLevel) {
-                add("${PlayerbotsConfig.MAX_LEVEL} must not exceed ${WorldConfig.MAX_PLAYER_LEVEL}")
+                add("${PlayerbotsConfig.MAX_LEVEL} must not exceed ${WorldConfig.MAX_PLAYER_LEVEL}（请先到「机器人」栏调低机器人最高等级）")
             }
         }
 
@@ -84,6 +84,7 @@ class RealmSettingsStore(context: Context) {
                 put(float(XP_EXPLORE), w.xpExplore, dw.xpExplore)
                 put(float(REST_XP_KEYS.first()), w.restXp, dw.restXp)
                 put(float(ITEM_DROP_KEYS.first()), w.itemDrop, dw.itemDrop)
+                put(int(BOSS_DROP_AMOUNT_KEYS.first()), w.bossDropAmount, dw.bossDropAmount)
                 put(float(MONEY_DROP), w.moneyDrop, dw.moneyDrop)
                 put(float(HONOR), w.honor, dw.honor)
                 put(float(REPUTATION), w.reputation, dw.reputation)
@@ -259,6 +260,7 @@ class RealmSettingsStore(context: Context) {
                     xpExplore = prefs[float(XP_EXPLORE)] ?: dw.xpExplore,
                     restXp = prefs[float(REST_XP_KEYS.first())] ?: dw.restXp,
                     itemDrop = prefs[float(ITEM_DROP_KEYS.first())] ?: dw.itemDrop,
+                    bossDropAmount = prefs[int(BOSS_DROP_AMOUNT_KEYS.first())] ?: dw.bossDropAmount,
                     moneyDrop = prefs[float(MONEY_DROP)] ?: dw.moneyDrop,
                     honor = prefs[float(HONOR)] ?: dw.honor,
                     reputation = prefs[float(REPUTATION)] ?: dw.reputation,
